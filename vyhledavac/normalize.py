@@ -36,6 +36,18 @@ _ALIASES: dict[str, set[str]] = {
     "pasov": {"passau"},
     "norimberk": {"nurnberg", "nuremberg", "nuernberg"},
     "zilina": {"sillein"},
+    "kodan": {"kobenhavn", "koebenhavn", "copenhagen", "kopenhagen", "kopenhamn", "koepenhamn"},
+    "hamburk": {"hamburg"},
+    "lipsko": {"leipzig"},
+    "goteborg": {"gothenburg", "goeteborg"},
+    "malmo": {"malmoe"},
+    "rim": {"roma", "rome"},
+    "benatky": {"venezia", "venice", "venedig"},
+    "milan": {"milano", "mailand"},
+    "pariz": {"paris"},
+    "brusel": {"bruxelles", "brussel", "brussels"},
+    "curych": {"zurich", "zuerich"},
+    "zeneva": {"geneve", "geneva", "genf"},
 }
 
 
