@@ -381,6 +381,11 @@ class SearchEngine:
                 return self._leg_cache[key]
             left = self.hack_time_left()
             if left is not None and left <= 0:
+                if not getattr(self, "_time_out_noted", False):
+                    from .trace import trace
+
+                    self._time_out_noted = True
+                    trace("⌛ čas na nové dotazy vypršel – dál jen z odpovědí, které už přišly")
                 return []            # čas hacků vypršel – jen odpovědi, které už přišly
             # Na dílčí úseky pouštíme jen dopravce, kteří vracejí ceny –
             # jízdní řád bez ceny je pro výpočet úspory k ničemu. Zároveň

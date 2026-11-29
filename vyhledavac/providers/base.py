@@ -289,6 +289,10 @@ class HttpProvider(Provider):
     referer: ClassVar[str | None] = None
     #: Minimální rozestup požadavků v sekundách.
     min_interval: ClassVar[float] = 0.3
+    #: Nejvýš tolik požadavků na dopravce najednou. Weby s ochranou proti
+    #: robotům (AWS WAF u Vy, Akamai u DB) reagují na dávky souběžných dotazů
+    #: blokací – těm stačí jeden dotaz po druhém.
+    concurrency: ClassVar[int] = 4
 
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
@@ -302,7 +306,7 @@ class HttpProvider(Provider):
             self._client = HttpClient(
                 self.name,
                 language=self.options.get("language", "cs"),
-                limiter=HostLimiter(min_interval=self.min_interval),
+                limiter=HostLimiter(min_interval=self.min_interval, concurrency=self.concurrency),
                 proxy=self.options.get("proxy"),
             )
         return self._client
@@ -338,13 +342,22 @@ class BrowserProvider(Provider):
                 "a 'playwright install chromium'",
             )
         if self._session is None:
-            self._session = BrowserSession(
+            session = BrowserSession(
                 self.name,
                 headless=self.options.get("headless", self.headless),
                 locale=self.options.get("locale", "cs-CZ"),
                 proxy=self.options.get("proxy"),
             )
-            await self._session.start()
+            self._session = session
+            try:
+                await session.start()
+            except Exception:
+                # nespuštěný prohlížeč neschovávat – příští dotaz to zkusí znovu načisto
+                if self._session is session:
+                    self._session = None
+                await session.close()
+                raise
+        await self._session.start()          # souběžný dotaz počká na rozběhnutý prohlížeč
         return self._session
 
     async def aclose(self) -> None:

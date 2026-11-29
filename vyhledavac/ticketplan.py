@@ -549,3 +549,61 @@ async def improve(query: SearchQuery, segments: Sequence[Journey], *,
     if old is not None and (new > old - MIN_SAVING or len(plan) == len(segments) and new >= old):
         return list(segments)
     return [p.segment for p in plan]
+
+
+#: Nejdelší pobyt ve stanici, kdy dva úseky ještě můžou být tentýž vlak.
+THROUGH_WAIT = dt.timedelta(minutes=20)
+#: … u úseků bez čísla vlaku (Öresundståg „vlak“) jen krátký – jinak to může
+#: být další vlak téhož dopravce.
+THROUGH_WAIT_UNNUMBERED = dt.timedelta(minutes=10)
+
+
+def through_leg(prev: Leg, leg: Leg) -> bool:
+    """Navazuje ``leg`` na ``prev`` jako tentýž vlak (jen jinak rozdělený)?
+
+    Plánovače skládají trasu z dat několika dopravců: Eurostar 9113 přijde
+    jako Bruxelles-Midi → Lille-Europe a Lille-Europe → London, Öresundståg
+    jako tři úseky po stanicích. Pro cestujícího je to jedna jízda a hlavně
+    jedna jízdenka – po kouscích ji nikdo neprodává."""
+    if prev.mode is not leg.mode or leg.mode not in (Mode.TRAIN, Mode.BUS):
+        return False
+    wait = leg.departure - prev.arrival
+    if wait < dt.timedelta(0):
+        return False
+    from . import transfer
+
+    if not (normalize(prev.destination) == normalize(leg.origin)
+            or transfer.same_station(prev.destination, leg.origin)):
+        return False
+    a, b = _numbers(prev), _numbers(leg)
+    if a or b:
+        return bool(a and b and _shares_number(a, b)) and wait <= THROUGH_WAIT
+    if leg.mode is Mode.BUS:
+        return False                     # linky autobusů se u zdrojů liší – raději ne
+    return (wait <= THROUGH_WAIT_UNNUMBERED and bool(prev.carrier) and prev.carrier == leg.carrier
+            and normalize(prev.line or "") == normalize(leg.line or ""))
+
+
+def join_through_legs(legs: Sequence[Leg]) -> list[Leg]:
+    """Spojí po sobě jdoucí úseky téhož vlaku (``through_leg``) do jednoho.
+    Pěší „přesun“ po téže stanici mezi nimi (plánovač ho tam občas vloží) zmizí."""
+    out: list[Leg] = []
+    for leg in legs:
+        if (len(out) >= 2 and out[-1].mode is Mode.WALK and out[-2].mode is not Mode.WALK
+                and through_leg(out[-2], leg)):
+            out.pop()                        # přesun Lille-Europe → Lille-Europe
+        prev = out[-1] if out else None
+        if prev is not None and through_leg(prev, leg):
+            stops = list(prev.stops)
+            tail = list(leg.stops)
+            if stops and tail:
+                # přestupní zastávka jen jednou: příjezd z prvního úseku, odjezd z druhého
+                stops[-1] = dataclasses.replace(stops[-1], departure=tail[0].departure or leg.departure)
+                tail = tail[1:]
+            out[-1] = dataclasses.replace(prev, destination=leg.destination, arrival=leg.arrival,
+                                          stops=stops + tail,
+                                          reservation_required=prev.reservation_required
+                                          or leg.reservation_required)
+            continue
+        out.append(leg)
+    return out

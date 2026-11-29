@@ -48,6 +48,10 @@ _ALIASES: dict[str, set[str]] = {
     "brusel": {"bruxelles", "brussel", "brussels"},
     "curych": {"zurich", "zuerich"},
     "zeneva": {"geneve", "geneva", "genf"},
+    "londyn": {"london", "londres", "londra"},
+    "florencie": {"firenze", "florence", "florenz"},
+    "lutych": {"liege", "luik", "luettich", "luttich"},
+    "cachy": {"aachen", "aix la chapelle"},
 }
 
 

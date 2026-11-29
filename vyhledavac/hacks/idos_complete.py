@@ -37,7 +37,6 @@ from __future__ import annotations
 
 import asyncio
 import contextvars
-import dataclasses
 import datetime as dt
 import logging
 import re
@@ -119,6 +118,10 @@ JOURNEY_TIME = 100
 TOTAL_TIME = 150
 #: Kolik začátků lomu se zeptá najednou (dotazy běží souběžně, ne po jednom).
 PREFETCH = 4
+#: Typická doba jednoho dotazu přes prohlížeč (ČD) v sekundách.
+BROWSER_QUERY_S = 22.0
+#: Když na prohlížeč už čeká tolik dotazů, další se zkusí jinde (rychlí prodejci).
+BROWSER_QUEUE_MAX = 3
 
 
 @HACKS.register()
@@ -175,6 +178,10 @@ class IdosCompleteHack(TravelHack):
         # spoje souběžně; dotazy přes prohlížeč (ČD, ZSSK) ale po jednom –
         # souběžné stránky prohlížeče nestíhaly časový limit
         self._browser_locks: dict[str, asyncio.Lock] = {}
+        #: Kolik dotazů na každého prodejce přes prohlížeč čeká nebo běží.
+        self._browser_queue: dict[str, int] = {}
+        engine = getattr(search, "__self__", None)
+        self._engine_time_left = getattr(engine, "hack_time_left", None)
         self._browser_left = BROWSER_TOTAL
         self._idos_left = IDOS_TOTAL
         self._hard_stop = time.monotonic() + TOTAL_TIME
@@ -309,6 +316,10 @@ class IdosCompleteHack(TravelHack):
                 partial.deep_link = journey.deep_link
                 if partial.price is not None and not partial.raw.get("rerouted"):
                     partial.legs = list(journey.legs)      # celá cena – časy a přesuny z trasy
+                else:
+                    # vlak rozdělený na kusy po hranicích (RJ 382 Praha → Děčín → Bad
+                    # Schandau → …) je pro cestujícího jedna jízda
+                    partial.legs = ticketplan.join_through_legs(partial.legs)
                 return [partial]
         if best is None or (journey.price is not None and best[0] >= journey.price):
             trace("✗ spoj zůstane bez ceny" if best is None else "= tarif IDS sám vyjde levněji")
@@ -384,6 +395,25 @@ class IdosCompleteHack(TravelHack):
                 f"{p.origin} → {p.destination} ({p.legs[0].line}, {p.legs[0].carrier or 'dopravce neznámý'})"
                 for p in missing) + " – jízdenku kupte u dopravce.")
         return merged
+
+    def _browser_wait(self, names: Sequence[str]) -> float | None:
+        """Odhad čekání ve frontě na prohlížeč, když je moc dlouhá (jinak ``None``):
+        víc než ``BROWSER_QUEUE_MAX`` dotazů před námi, nebo by dotaz doběhl až
+        po konci času hacků."""
+        queue = getattr(self, "_browser_queue", {})
+        waiting = max((queue.get(name, 0) for name in names), default=0)
+        if not waiting:
+            return None
+        wait = waiting * BROWSER_QUERY_S
+        left = self._hard_stop - time.monotonic() if hasattr(self, "_hard_stop") else None
+        time_left = getattr(self, "_engine_time_left", None)
+        if callable(time_left):
+            engine_left = time_left()
+            if engine_left is not None:
+                left = engine_left if left is None else min(left, engine_left)
+        if waiting >= BROWSER_QUEUE_MAX or (left is not None and wait + BROWSER_QUERY_S > left):
+            return wait
+        return None
 
     def _browser_unpriced(self, ends: tuple[str | None, str | None]) -> bool:
         """Vrátil už prohlížeč (ČD) na tuhle kombinaci zemí spoje bez ceny?"""
@@ -796,6 +826,15 @@ class IdosCompleteHack(TravelHack):
                 trace(f"– prohlížeč ({', '.join(only)}): z/do {' → '.join(c or '?' for c in ends)} "
                       "cenu nedává (zjištěno dřív) – neptám se")
                 continue
+            if allow_browser and search is not _memory and plain and \
+                    not any(_same_trip(o, run) and o.price is not None for o in cached):
+                wait = self._browser_wait(only)
+                if wait is not None:
+                    # Fronta na prohlížeč (dotaz ~20 s, jdou po jednom) by spotřebovala
+                    # čas, ve kterém se rychlí prodejci zeptají na lomy a po dopravcích
+                    # (Ostrava → Krakov: 102 s čekání na ČD, pak už PKP nedostal šanci).
+                    trace(f"– prohlížeč ({', '.join(only)}): fronta ~{wait:.0f} s – ptám se rychlejších prodejců")
+                    continue
             # znovu se ptá, dokud tentýž spoj nemá v odpovědích cenu (DSB vrací
             # Öresundståg bez ceny, SJ ho prodá – ale odpověděl jen na dřívější čas)
             if not any(_same_trip(o, run) and o.price is not None for o in cached):
@@ -809,15 +848,20 @@ class IdosCompleteHack(TravelHack):
 
                     async def ask(name: str) -> tuple[float, list[Journey]]:
                         asked_at = time.monotonic()
-                        async with locks.setdefault(name, asyncio.Lock()):
-                            wait = time.monotonic() - asked_at
-                            # fronta na prohlížeč není práce na spoji – posunout limit
-                            # hned, jinak by se po čekání dotaz už vůbec neodeslal
-                            if deadline_box is not None and wait > extended[0]:
-                                deadline_box[0] += wait - extended[0]
-                                extended[0] = wait
-                            return wait, await search(query.leg_query(origin, destination, since),
-                                                      allow_browser=True, only=[name])
+                        queue = self.__dict__.setdefault("_browser_queue", {})
+                        queue[name] = queue.get(name, 0) + 1
+                        try:
+                            async with locks.setdefault(name, asyncio.Lock()):
+                                wait = time.monotonic() - asked_at
+                                # fronta na prohlížeč není práce na spoji – posunout limit
+                                # hned, jinak by se po čekání dotaz už vůbec neodeslal
+                                if deadline_box is not None and wait > extended[0]:
+                                    deadline_box[0] += wait - extended[0]
+                                    extended[0] = wait
+                                return wait, await search(query.leg_query(origin, destination, since),
+                                                          allow_browser=True, only=[name])
+                        finally:
+                            queue[name] -= 1
                     answers = await asyncio.gather(*(ask(name) for name in only))
                     waited = max(w for w, _ in answers)
                     fresh = [j for _, found in answers for j in found]
@@ -935,11 +979,20 @@ def _coach(leg: Leg) -> bool:
     return leg.mode is Mode.BUS and ("flix" in text or "regiojet" in text)
 
 
+def _cd_train(leg: Leg) -> bool:
+    """Vlak v tarifu ČD: České dráhy (i „Ceske Drahy“ z německých dat
+    Transitous) a ZSSK (EC Metropolitan Praha → Brno) – jízdenku prodá ČD."""
+    if leg.mode is not Mode.TRAIN:
+        return False
+    carrier = normalize(leg.carrier or "")
+    words = carrier.split()
+    return ("ceske drahy" in carrier or "cd" in words or "zssk" in words
+            or "zeleznicna spolocnost slovensko" in carrier)
+
+
 def _cd_trains(run: list[Leg]) -> bool:
     """Jede kus vlakem Českých drah?"""
-    return any(leg.mode is Mode.TRAIN and ("ceske drahy" in normalize(leg.carrier or "")
-                                           or "cd" in normalize(leg.carrier or "").split())
-               for leg in run)
+    return any(_cd_train(leg) for leg in run)
 
 
 def _idos_offer_possible(query: SearchQuery) -> bool:
@@ -1114,7 +1167,7 @@ def sellers_for(origin: str, destination: str, run: list[Leg],
     (dopravci bez prohlížeče, dopravci přes prohlížeč)."""
     if countries is None:
         countries = {c for c in (geo.country_of(origin), geo.country_of(destination)) if c}
-    trains_cd = all("České dráhy" in leg.carrier or leg.carrier in ("ČD", "CD") for leg in run)
+    trains_cd = all(_cd_train(leg) for leg in run)
     if countries <= {"CZ"}:
         return list(SELLERS), (list(BROWSER_SELLERS) if trains_cd else [])
     buses = all(leg.mode is Mode.BUS for leg in run)
@@ -1285,18 +1338,7 @@ _TRAIN_NO = re.compile(r"\b(\d{2,6})\b")
 def _join_split_trains(legs: list[Leg]) -> list[Leg]:
     """Vlak rozdělený lomem jízdenky (ČD do Břeclavi + ÖBB z Břeclavi, tentýž
     rj 177) je pro cestujícího jeden úsek, ne přestup."""
-    out: list[Leg] = []
-    for leg in legs:
-        prev = out[-1] if out else None
-        if prev is not None and prev.mode is leg.mode is Mode.TRAIN:
-            a, b = _TRAIN_NO.search(prev.line or ""), _TRAIN_NO.search(leg.line or "")
-            if a and b and a.group(1) == b.group(1) and transfer.same_station(prev.destination, leg.origin) \
-                    and dt.timedelta(0) <= leg.departure - prev.arrival <= dt.timedelta(minutes=20):
-                out[-1] = dataclasses.replace(prev, destination=leg.destination, arrival=leg.arrival,
-                                              stops=list(prev.stops) + list(leg.stops[1:]))
-                continue
-        out.append(leg)
-    return out
+    return ticketplan.join_through_legs(legs)
 
 
 def _match(options: Sequence[Journey], run: list[Leg], origin: str, destination: str) -> Journey | None:
@@ -1470,8 +1512,22 @@ def _plans(journey: Journey) -> list[list[dict]]:
         return plans
     if _bare_route(journey):
         rides = [leg for leg in journey.legs if leg.mode is not Mode.WALK]
-        return [[{"kind": "buy", "from": [0, 0], "to": [len(rides) - 1, max(len(rides[-1].stops), 2) - 1],
-                  "splits": 6}]]
+        local = _local_rides(rides)
+        if not local or len(local) == len(rides):
+            return [[{"kind": "buy", "from": [0, 0], "to": [len(rides) - 1, max(len(rides[-1].stops), 2) - 1],
+                      "splits": 6}]]
+        # krátká jízda po městě mezi dálkovými spoji (S-tog z autobusového
+        # terminálu Dybbølsbro na hlavní nádraží v Kodani, metro C v Praze):
+        # jízdenka MHD na místě – prodejců dálkových jízdenek se na ni neptat
+        plan: list[dict] = []
+        for k, leg in enumerate(rides):
+            kind = "local" if k in local else "buy"
+            last = max(len(leg.stops), 2) - 1
+            if plan and plan[-1]["kind"] == kind == "buy":
+                plan[-1]["to"] = [k, last]
+            else:
+                plan.append({"kind": kind, "from": [k, 0], "to": [k, last], "splits": 6})
+        return [plan]
     # starší tvar: celé úseky
     legs = journey.legs
     out: list[dict] = [{"kind": "ids", "from": [a, 0], "to": [b, max(len(legs[b].stops), 2) - 1],
@@ -1487,6 +1543,49 @@ def _carrier(leg: Leg) -> str:
 
     name = carrier_name(leg.carrier or "")
     return "" if name in ("?", "") else name
+
+
+#: Nejdelší jízda, která ještě může být MHD mezi nádražími jednoho města.
+LOCAL_RIDE = dt.timedelta(minutes=20)
+
+
+def _city_key(name: str) -> str | None:
+    """Město zastávky (normalizované), když ho jde poznat – i z cizojazyčného
+    tvaru ve jménu („Köpenhamn Dybbölsbro busterm“ → Kodaň)."""
+    from .. import stations
+    from ..normalize import _ALIASES
+
+    found = stations.place(name) or _city_inside(name)
+    if found is not None and found.kind == "c":
+        return normalize(found.name)
+    if found is not None and found.obec:
+        return normalize(found.obec)
+    words = set(normalize(name).split())
+    for canonical, variants in _ALIASES.items():
+        if canonical in words or words & {normalize(v) for v in variants}:
+            return canonical
+    return None
+
+
+def _local_rides(rides: list[Leg]) -> set[int]:
+    """Úseky, které jsou jen MHD uvnitř města mezi dvěma dálkovými spoji:
+    metro a tramvaj vždy; krátký vlak či městský autobus (do 20 min), když
+    předchozí spoj přijel a další odjíždí ve stejném městě (nebo oba konce
+    úseku leží v jednom městě)."""
+    out: set[int] = set()
+    for k, leg in enumerate(rides):
+        if leg.mode in (Mode.METRO, Mode.TRAM):
+            out.add(k)
+            continue
+        if leg.mode not in (Mode.TRAIN, Mode.BUS) or _coach(leg) or leg.duration > LOCAL_RIDE:
+            continue
+        if not 0 < k < len(rides) - 1:
+            continue                         # začátek a konec cesty je její součást
+        a, b = _city_key(leg.origin), _city_key(leg.destination)
+        before, after = _city_key(rides[k - 1].destination), _city_key(rides[k + 1].origin)
+        if (a is not None and a == b) or (before is not None and before == after):
+            out.add(k)
+    return out
 
 
 def _city_transit(leg: Leg) -> bool:

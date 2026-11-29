@@ -29,7 +29,7 @@ import logging
 import math
 from typing import Any
 
-from .. import city, geo, stations, transitous
+from .. import city, geo, stations, ticketplan, transitous
 from ..errors import StationNotFoundError
 from ..models import FareStatus, Journey, Leg, Mode, SearchQuery, Stop
 from ..normalize import normalize, same_place
@@ -210,6 +210,12 @@ class PlannerProvider(HttpProvider):
             # vlak dojel do Benátek (Venezia S. Lucia) – vaporetto po městě k cestě nepatří
             start, end = city.main_part(legs, query.origin, query.destination)
             legs, lengths = legs[start:end], lengths[start:end]
+        # tentýž vlak rozdělený mezi data dvou dopravců (Eurostar 9113 Brusel →
+        # Lille → Londýn) je jedna jízda – a jedna jízdenka
+        joined = ticketplan.join_through_legs(legs)
+        if len(joined) < len(legs):
+            lengths = _rejoined_lengths(legs, lengths, joined)
+            legs = joined
         rides = [(leg, n) for leg, n in zip(legs, lengths) if leg.mode is not Mode.WALK]
         if not rides or len(rides) > MAX_RIDES:
             return None
@@ -227,6 +233,25 @@ class PlannerProvider(HttpProvider):
         journey.notes.append("Trasa z plánovače Transitous – jízdenky na jednotlivé kusy dohledá hack "
                              "„Spoje z IDOS / plánovače: úseky ocení dopravci“.")
         return journey
+
+
+def _rejoined_lengths(legs: list[Leg], lengths: list[float], joined: list[Leg]) -> list[float]:
+    """Délky (km vzdušnou čarou) úseků po ``join_through_legs`` – spojený úsek
+    má součet délek svých částí."""
+    out: list[float] = []
+    i = 0
+    for leg in joined:
+        total = 0.0
+        while i < len(legs):
+            part, length = legs[i], lengths[i]
+            i += 1
+            if part.mode is Mode.WALK and leg.mode is not Mode.WALK:
+                continue                 # vynechaný přesun uvnitř spojeného úseku
+            total += length
+            if part.arrival == leg.arrival and part.destination == leg.destination:
+                break
+        out.append(total)
+    return out
 
 
 def parse_leg(raw: dict[str, Any]) -> Leg | None:

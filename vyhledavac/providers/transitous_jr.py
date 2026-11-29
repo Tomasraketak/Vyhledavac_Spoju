@@ -13,7 +13,7 @@ odmítne odpovídat.
 
 from __future__ import annotations
 
-from .. import city, idos, transitous
+from .. import city, idos, ticketplan, transitous
 from ..models import FareStatus, Journey, Leg, Mode, SearchQuery, Stop
 from ..registry import PROVIDERS
 from .base import HttpProvider
@@ -123,5 +123,6 @@ def to_journey(conn: idos.IdosConnection) -> Journey:
         legs.append(Leg(origin=idos.display_name(leg.origin), destination=idos.display_name(leg.destination),
                         departure=leg.departure, arrival=leg.arrival, mode=mode, carrier=leg.carrier,
                         line=leg.train_label, stops=stops))
-    return Journey(provider="Transitous", legs=legs, fare_status=FareStatus.UNKNOWN,
+    # tentýž vlak z dat dvou dopravců (Eurostar 9113 Brusel → Lille → Londýn) jedním úsekem
+    return Journey(provider="Transitous", legs=ticketplan.join_through_legs(legs), fare_status=FareStatus.UNKNOWN,
                    deep_link="https://transitous.org/")

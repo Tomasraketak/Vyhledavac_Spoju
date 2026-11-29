@@ -124,6 +124,18 @@ class BrowserSession:
     async def start(self) -> None:
         if self._context is not None:
             return
+        # souběžné dotazy (hacky) nesmějí spustit každý svůj prohlížeč
+        lock = self.__dict__.setdefault("_start_lock", asyncio.Lock())
+        async with lock:
+            if self._context is not None:
+                return
+            try:
+                await self._start()
+            except BaseException:
+                await self.close()           # nic nenechat běžet (node + Chromium)
+                raise
+
+    async def _start(self) -> None:
         try:
             from playwright.async_api import async_playwright
         except ImportError as exc:  # pragma: no cover

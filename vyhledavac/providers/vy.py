@@ -108,10 +108,15 @@ class VyProvider(HttpProvider):
     multi_passenger = True
     currency = "NOK"
     countries = ("NO", "SE", "DK")
+    #: Jen cesty z/do Norska – Kodaň → Göteborg prodá SJ/DSB; zbytečné dotazy
+    #: navíc spouštěly ochranu AWS WAF a pak nešla ani cesta Oslo → Hamar.
+    home = ("NO",)
     international_only = True
     provides_stops = True
     referer = RESULTS
-    min_interval = 0.8
+    #: Dávky dotazů spouští AWS WAF – po jednom a s odstupem.
+    min_interval = 1.5
+    concurrency = 1
     min_timeout = 30.0
 
     # ---- přístup k API -----------------------------------------------------------

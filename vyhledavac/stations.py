@@ -351,10 +351,44 @@ def suggest(query: str, limit: int = 10) -> list[dict[str, Any]]:
     return [p.to_dict() for p in db.suggest(query, limit)] if db else []
 
 
+#: Velká nádraží, jejichž jméno město neobsahuje (plánovač píše jen
+#: „St-Pancras-International“ nebo „Gare de Lyon“) → město. Bez toho se
+#: prodejců ptalo na „Gare“ (francouzská obec) a Eurostar do Londýna nenašel nic.
+STATION_CITY: dict[str, str] = {
+    "st pancras": "Londýn", "saint pancras": "Londýn", "kings cross": "Londýn", "king s cross": "Londýn",
+    "euston": "Londýn", "paddington": "Londýn", "victoria coach": "Londýn", "london bridge": "Londýn",
+    "gare du nord": "Paříž", "gare de l est": "Paříž", "gare de lyon": "Paříž", "gare montparnasse": "Paříž",
+    "gare d austerlitz": "Paříž", "gare saint lazare": "Paříž", "bercy seine": "Paříž", "paris bercy": "Paříž",
+    "roma termini": "Řím", "roma tiburtina": "Řím", "venezia santa lucia": "Benátky", "venezia s lucia": "Benátky",
+    "santa lucia": "Benátky", "firenze santa maria novella": "Florencie", "firenze s m n": "Florencie",
+    "barcelona sants": "Barcelona", "madrid atocha": "Madrid", "puerta de atocha": "Madrid",
+    "chamartin": "Madrid",
+}
+
+
+@lru_cache(maxsize=4096)
+def station_city(name: str) -> str | None:
+    """Město velkého nádraží podle ``STATION_CITY`` (jinak ``None``)."""
+    text = f" {normalize(name)} "
+    for phrase, city in STATION_CITY.items():
+        if f" {phrase} " in text:
+            return city
+    return None
+
+
 @lru_cache(maxsize=4096)
 def place(name: str) -> Place | None:
     db = database()
-    return db.info(name) if db and name else None
+    if not db or not name:
+        return None
+    city = station_city(name)
+    if city is not None:
+        found = db.info(name)
+        # „London St Pancras“ už město zná; „Gare de Lyon“ by bylo obcí Gare
+        if found is None or found.kind != "c" or normalize(found.name) != normalize(city):
+            return db.info(city) or found
+        return found
+    return db.info(name)
 
 
 @lru_cache(maxsize=4096)

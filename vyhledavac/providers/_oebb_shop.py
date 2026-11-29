@@ -180,11 +180,23 @@ class BrowserTransport:
         # Travel hacky se ptají na víc úseků najednou – prohlížeč smí
         # vzniknout jen jednou.
         self._lock = asyncio.Lock()
+        #: Proč se stránka shopu nenačetla – další dotazy už prohlížeč nespouští.
+        self._failed: Exception | None = None
 
     async def _ensure_page(self):
         async with self._lock:
+            if self._failed is not None:
+                # Stránka se jednou nenačetla (blokace, výpadek): nový prohlížeč
+                # pro každý další úsek by jen přidával procesy (33 prohlížečů
+                # a 12 GB paměti při jednom hledání) a skončil stejně.
+                raise BlockedError(self.provider, f"shop ÖBB v prohlížeči nejde: {self._failed}")
             if self._page is None:
-                self._page = await self._open_page()
+                try:
+                    self._page = await self._open_page()
+                except Exception as exc:
+                    self._failed = exc
+                    await self.close()
+                    raise
             return self._page
 
     async def _open_page(self):

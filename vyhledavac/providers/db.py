@@ -56,7 +56,7 @@ REGIONAL_PRODUCTS = ["REGIONAL", "SBAHN", "BUS", "SCHIFF", "UBAHN", "TRAM", "ANR
 
 #: Po zjištěné blokaci (403 i v prohlížeči) se DB tak dlouho neptáme.
 BLOCKED_KEY = "blocked"
-BLOCKED_TTL = 3 * 3600
+BLOCKED_TTL = 30 * 60
 
 
 @PROVIDERS.register()
@@ -69,7 +69,9 @@ class DbProvider(HttpProvider):
     international_only = True
     hack_legs = False        # pomalý a blokovaný – na dílčí úseky hacků ne
     referer = START
-    min_interval = 0.6
+    #: Akamai blokuje IP po dávkách dotazů (pak i na hodiny) – po jednom, s odstupem.
+    min_interval = 1.2
+    concurrency = 1
 
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
@@ -103,9 +105,17 @@ class DbProvider(HttpProvider):
                                           "není nainstalovaný")
         if self._page is None:
             self._browser = BrowserSession(self.name, locale="de-DE", timezone="Europe/Berlin")
-            self._page = await self._browser.new_page()
-            await self._browser.goto(self._page, START)
-            await self._page.wait_for_timeout(3000)
+            try:
+                page = await self._browser.new_page()
+                await self._browser.goto(page, START)
+                await page.wait_for_timeout(3000)
+            except Exception:
+                # nepovedené otevření stránky nesmí nechat prohlížeč běžet –
+                # další dotaz by spustil další
+                browser, self._browser = self._browser, None
+                await browser.close()
+                raise
+            self._page = page
         from urllib.parse import urlencode
 
         url = f"/web/api/{path}" + (f"?{urlencode(params)}" if params else "")
