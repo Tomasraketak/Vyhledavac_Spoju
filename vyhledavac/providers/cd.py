@@ -469,6 +469,9 @@ class CdProvider(BrowserProvider):
         arrival = _combine(query.departure, times[-1])
         if arrival < departure:
             arrival += dt.timedelta(days=1)
+        duration = card.locator("p.overview-connection__footer-duration").first
+        if await duration.count():
+            arrival = _shift_by_duration(departure, arrival, await duration.inner_text())
 
         price_text = ""
         for selector in ("button.btn--green", "[data-testid='price']", ".price"):
@@ -498,7 +501,11 @@ class CdProvider(BrowserProvider):
         line = train_names[1] if len(train_names) > 1 else (train_names[0] if train_names else "ČD vlak")
 
         legs = parse_card_legs(await card.inner_html(), departure)
-        if not legs or legs[0].departure != departure or legs[-1].arrival != arrival:
+        if legs and legs[0].departure == departure and legs[-1].arrival.time() == arrival.time():
+            # rozpis vlaků zná i dny navíc (Třeboň → Oslo přijede až druhý den
+            # po půlnoci a ještě dál) – karta má jen hodiny
+            arrival = legs[-1].arrival
+        else:
             # bez rozpisu vlaků (změna stránky): aspoň celý spoj jedním úsekem
             legs = [Leg(
                 origin=query.origin,
@@ -566,6 +573,19 @@ def parse_card_legs(card_html: str, start: dt.datetime) -> list[Leg]:
                         carrier=carrier or "ČD", line=train or "vlak",
                         stops=[Stop(name=origin, departure=dep), Stop(name=destination, arrival=arr)]))
     return legs
+
+
+def _shift_by_duration(departure: dt.datetime, arrival: dt.datetime, text: str) -> dt.datetime:
+    """Karta ukazuje jen hodiny příjezdu; doba jízdy („29:16 hod.“, „1 d 5:16“)
+    prozradí, kolik dní navíc spoj jede (Třeboň → Oslo)."""
+    match = re.search(r"(?:(\d+)\s*d\w*\.?\s*)?(\d+):(\d{2})", text or "")
+    if not match:
+        return arrival
+    minutes = int(match.group(1) or 0) * 1440 + int(match.group(2)) * 60 + int(match.group(3))
+    expected = departure + dt.timedelta(minutes=minutes)
+    while arrival < expected - dt.timedelta(hours=12):
+        arrival += dt.timedelta(days=1)
+    return arrival
 
 
 def _combine(base: dt.datetime, time_text: str) -> dt.datetime:

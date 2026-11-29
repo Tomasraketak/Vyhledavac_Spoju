@@ -11,6 +11,7 @@ ten se načítá jen tam, kde tarif počítá projeté zóny.
 
 from __future__ import annotations
 
+import dataclasses
 import datetime as dt
 import html as htmlmod
 import re
@@ -163,15 +164,52 @@ def _text(fragment: str) -> str:
     return re.sub(r"\s+", " ", htmlmod.unescape(re.sub(r"<[^>]+>", " ", fragment))).strip()
 
 
-def _at(day: dt.date, hhmm: str, after: dt.datetime | None) -> dt.datetime | None:
+def _at(day: dt.date, hhmm: str, after: dt.datetime | None, station: str = "",
+        slack: dt.timedelta = dt.timedelta(0)) -> dt.datetime | None:
+    """Čas ``hhmm`` (místní ve stanici ``station``) první den od ``day``, který není
+    dřív než ``after`` (s tolerancí ``slack``) – IDOS u úseků píše jen hodiny,
+    přes půlnoc se den posouvá."""
     m = re.match(r"(\d{1,2}):(\d{2})", hhmm or "")
     if not m:
         return None
     value = dt.datetime(day.year, day.month, day.day, int(m.group(1)), int(m.group(2)),
                         tzinfo=DEFAULT_TZ)
-    while after is not None and value < after - dt.timedelta(hours=1):
+    if station:
+        # IDOS píše místní čas stanice (Bukurešť 16:00 = 15:00 v Praze)
+        value = geo.local_time(value, station)
+    while after is not None and value < after - slack:
         value += dt.timedelta(days=1)          # přes půlnoc
     return value
+
+
+def _total_minutes(text: str) -> int | None:
+    """„Celkový čas 1 den 2 hod 5 min“ → minuty."""
+    m = re.search(r"Celkov\S* \S+\s*<strong>(.*?)</strong>", text, re.S)
+    if not m:
+        return None
+    body = _text(m.group(1))
+    minutes = 0
+    found = False
+    for number, unit in re.findall(r"(\d+)\s*(d|hod|h|min)", body):
+        found = True
+        minutes += int(number) * {"d": 1440, "hod": 60, "h": 60, "min": 1}[unit]
+    return minutes if found else None
+
+
+def _box_day(box: str, day: dt.date) -> dt.date:
+    """Den odjezdu spojení („15.10. čt“ v hlavičce), jinak den dotazu."""
+    m = re.search(r'class="date-after">\s*(\d{1,2})\.(\d{1,2})\.', box)
+    if not m:
+        return day
+    try:
+        found = dt.date(day.year, int(m.group(2)), int(m.group(1)))
+    except ValueError:
+        return day
+    if (found - day).days < -180:          # přelom roku
+        found = found.replace(year=day.year + 1)
+    elif (found - day).days > 180:
+        found = found.replace(year=day.year - 1)
+    return found
 
 
 def parse_results(page: str, day: dt.date) -> list[IdosConnection]:
@@ -183,6 +221,8 @@ def parse_results(page: str, day: dt.date) -> list[IdosConnection]:
     for box in boxes:
         share = re.search(r'data-share-url="([^"]+)"', box)
         conn_id = re.search(r"connResult\.showDetail\((\d+)", box)
+        start_day = _box_day(box, day)
+        total = _total_minutes(box)
         legs: list[IdosLeg] = []
         last: dt.datetime | None = None
         for item in re.split(r'<div class="outside-of-popup[^"]*">', box)[1:]:
@@ -198,20 +238,29 @@ def parse_results(page: str, day: dt.date) -> list[IdosConnection]:
                 item, re.S)
             if len(stations) < 2:
                 continue
-            dep = _at(day, stations[0][0], last)
-            arr = _at(day, stations[-1][0], dep)
+            origin, destination = _text(stations[0][1]), _text(stations[-1][1])
+            # přestup může v IDOS „začít“ o chvilku dřív, než předchozí úsek skončí
+            dep = _at(last.date() if last else start_day, stations[0][0], last, origin,
+                      dt.timedelta(minutes=30))
+            arr = _at(dep.date() if dep else start_day, stations[-1][0], dep, destination)
             if dep is None or arr is None:
                 continue
             last = arr
-            # IDOS píše místní čas stanice (Bukurešť 16:00 = 15:00 v Praze)
-            dep = geo.local_time(dep, _text(stations[0][1]))
-            arr = geo.local_time(arr, _text(stations[-1][1]))
             walk = re.search(r'class="walk[^"]*">.*?P[řr]esun\s+(?:asi\s+)?(\d+)\s*min', item, re.S)
             legs.append(IdosLeg(line=line, kind=kind, carrier=_text(owner.group(1)) if owner else "",
-                                origin=_text(stations[0][1]), destination=_text(stations[-1][1]),
+                                origin=origin, destination=destination,
                                 departure=dep, arrival=arr,
                                 detail_url=htmlmod.unescape(href.group(1)) if href else "",
                                 walk_before=int(walk.group(1)) if walk else 0))
+        if legs and total:
+            # úsek delší než den (autobus do Osla 25 h) z hodin nepoznáme – dorovnat
+            # podle celkového času spojení
+            expected = legs[0].departure + dt.timedelta(minutes=total)
+            shift = dt.timedelta(0)
+            while legs[-1].arrival + shift < expected - dt.timedelta(hours=12):
+                shift += dt.timedelta(days=1)
+            if shift:
+                legs[-1] = dataclasses.replace(legs[-1], arrival=legs[-1].arrival + shift)
         if legs:
             out.append(IdosConnection(legs, htmlmod.unescape(share.group(1)) if share else "",
                                       int(handle.group(1)) if handle else 0,
