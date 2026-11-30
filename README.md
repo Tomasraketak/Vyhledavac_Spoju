@@ -663,6 +663,50 @@ Amsterdam – ÖBB ho vrací bez ceny), osobní vlaky Kolejí Śląskich Bohumí
 Katovice (přes hranici je neprodá Koleo ani e-shop IDOS) a dlouhé kombinace
 FlixBus + DB + SNCF, na které v limitu 3 minut nezbude čas.
 
+Test 30 tras s různými cestujícími (listopad 2026, odjezd 10.–12. 12. 2026,
+všichni dopravci a výchozí hacky). Testováno ze serveru v datacentru, kde
+**DB a e-shop ÖBB ceny nevracejí** (blokují IP adresy datacenter) – úseky
+přes Německo a Rakousko proto zůstávaly bez ceny častěji než z domácího
+připojení. Podíl zobrazených spojů s celkovou cenou:
+
+| Trasa | Cestující | S cenou | Nejlevnější |
+|---|---|---|---|
+| Třeboň → Londýn | 28 let | 41 % (dřív 33 %) | 2 675 Kč |
+| Třeboň → Oslo | 28 let | 75 % | 2 635 Kč |
+| Třeboň → Hamar | 28 let | 1 z 8 (dřív žádný) | 4 063 Kč |
+| Praha → Brno | 30 let | 89 % | 168 Kč |
+| Brno → Ostrava | 19 let, ISIC | 86 % | 89 Kč |
+| Praha → Berlín | 16 let | 80 % (17 let před opravou FlixBusu 23 %) | 449 Kč |
+| České Budějovice → Linec | 66 let | 100 % | 161 Kč |
+| Liberec → Drážďany | 30 let | 89 % | 168 Kč |
+| Brno → Budapešť | 24 let | 88 % | 498 Kč |
+| Praha → Stockholm | 30 let | 77 % | 1 878 Kč |
+| Ostrava → Varšava | 30 let | 73 % | 249 Kč |
+| Praha → Lublaň | 30 let | 64 % | 997 Kč |
+| Praha → Norimberk | 72 let | 70 % | 459 Kč |
+| Praha → Hamburk | 30 let, BahnCard 25 | 62 % | 658 Kč |
+| Ostrava → Krakov | 67 let | 60 % | 243 Kč |
+| Praha → Barcelona | 30 let | 59 % | 1 837 Kč |
+| Praha → Kodaň | 30 let | 58 % | 1 218 Kč |
+| Praha → Paříž | 30 let | 57 % | 1 487 Kč |
+| Praha → Bratislava | 8 let (samo) | 56 % | 295 Kč |
+| Brno → Řím | 45 let | 55 % | 1 856 Kč |
+| Třeboň → Vídeň | 28 let | 53 % | 242 Kč |
+| Plzeň → Mnichov | 30 let | 53 % | 362 Kč |
+| Olomouc → Bratislava | 70 let | 50 % | 91 Kč |
+| Pardubice → Katovice | 30 let | 44 % | 467 Kč |
+| Praha → Curych | 30 let | 43 % | 757 Kč |
+| Praha → Amsterdam | 22 let | 39 % | 1 178 Kč |
+| Brno → Záhřeb | 25 let | 33 % | 856 Kč |
+| České Budějovice → Salcburk | 35 let, Vorteilscard | 32 % | 388 Kč |
+| Olomouc → Žilina | 16 let | 29 % (web ČD v testu nestihl odpovědět) | 82 Kč |
+
+Bez ceny zůstávají hlavně úseky, které online prodává jen DB nebo ÖBB
+(z domova obvykle jdou), noční vlaky soukromých dopravců (Snälltåget, BTE),
+FlixBus pro děti do 15 let bez doprovodu (FlixBus je samotné neveze)
+a trasy plánovače, které neodpovídají skutečnému jízdnímu řádu (výluka
+Ängelholm – Laholm: SJ jede s náhradním autobusem o hodinu déle).
+
 ### Nejlevnější skladba jízdenek (`ticketplan.py`)
 
 Hacky skládají cenu spoje po kusech a o každém kusu rozhodují zvlášť. Celek
