@@ -73,6 +73,9 @@ def journey_to_dict(journey: Journey, key: str, *, dominated: bool = False) -> d
         "price": _num(price),
         "priceLabel": journey.price_label,
         "fareStatus": journey.fare_status.value,
+        # cena jen části jízdenek (zbytek nikdo online neprodal) – „od X Kč + ?“
+        "knownPrice": _num(journey.raw.get("known_czk")) if price is None and journey.raw.get("known_czk")
+        else None,
         "fares": [fare_to_dict(f) for f in journey.fares],
         "link": journey.deep_link,
         "notes": list(journey.notes),

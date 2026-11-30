@@ -239,6 +239,26 @@ def km(a: tuple[float, float], b: tuple[float, float]) -> float:
     return 6371 * 2 * math.asin(math.sqrt(h))
 
 
+#: Střed Česka – česká místa v databázi souřadnice nemají (pro odhad délky cesty stačí).
+CZ_CENTER = (49.8, 15.5)
+
+
+def trip_km(origin: str, destination: str) -> float | None:
+    """Vzdušná vzdálenost začátku a konce cesty (česká místa ≈ střed Česka)."""
+    from . import stations
+
+    points = []
+    for name in (origin, destination):
+        place = stations.place(name)
+        if place is not None and place.lat is not None and place.lon is not None:
+            points.append((place.lat, place.lon))
+        elif country_of(name) == "CZ":
+            points.append(CZ_CENTER)
+        else:
+            return None
+    return km(points[0], points[1])
+
+
 def leaves_czechia(*names: str) -> bool:
     """Leží některé z míst prokazatelně mimo Česko? (Neznámé místo se nepočítá.)"""
     return any(country_of(n) not in (None, "CZ") for n in names)

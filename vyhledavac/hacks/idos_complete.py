@@ -54,6 +54,9 @@ from .base import SearchFn, TravelHack, combine
 log = logging.getLogger(__name__)
 
 MAX_JOURNEYS = 10
+#: … z toho nejvýš tolik přímých vlaků bez ceny (ÖBB EC Brno → Budapešť bez ceny,
+#: tentýž vlak prodá MÁV) – dotaz na trasu poslouží i ostatním.
+MAX_SINGLES = 4
 #: … a dalších nejvýš tolik jen z už známých odpovědí (bez nových dotazů).
 MAX_FROM_MEMORY = 25
 #: … na to nejvýš tolik sekund (bez dotazů je to rychlé).
@@ -139,8 +142,14 @@ class IdosCompleteHack(TravelHack):
         # neprodá) – po kusech je prodají jiní (ÖBB/MÁV do Budapešti, MÁV dál)
         priced = {(j.departure, j.arrival) for j in journeys if j.price is not None}
         known = {(j.departure, j.arrival) for j in todo}
+        singles = 0
         for j in sorted(journeys, key=lambda j: j.departure):
             if _bare_route(j) and (j.departure, j.arrival) not in priced | known:
+                if _ride_count(j) == 1 and j.fare_status is not FareStatus.NOT_BOOKABLE:
+                    # přímý vlak bez ceny: jen pár (dotaz na trasu vrátí i další vlaky)
+                    if singles >= MAX_SINGLES or not query.within_window(j.departure):
+                        continue
+                    singles += 1
                 known.add((j.departure, j.arrival))
                 todo.append(j)
         # tentýž spoj z IDOS i z plánovače se oceňuje jen jednou (IDOS má přednost)
@@ -184,7 +193,9 @@ class IdosCompleteHack(TravelHack):
         self._engine_time_left = getattr(engine, "hack_time_left", None)
         self._browser_left = BROWSER_TOTAL
         self._idos_left = IDOS_TOTAL
-        self._hard_stop = time.monotonic() + TOTAL_TIME
+        # strop hacku: aspoň TOTAL_TIME, u dlouhé cesty tolik, kolik dovolí engine
+        engine_left = self._engine_time_left() if callable(self._engine_time_left) else None
+        self._hard_stop = time.monotonic() + max(TOTAL_TIME, engine_left or 0.0)
         found: list[Journey] = []
         for part in await asyncio.gather(*(one(n, j) for n, j in enumerate(todo, 1))):
             found.extend(part)
@@ -390,6 +401,7 @@ class IdosCompleteHack(TravelHack):
             known = sum((p.price for p in pieces if p.price is not None), Decimal(0))
             merged.fares = []
             merged.fare_status = FareStatus.UNKNOWN
+            merged.raw["known_czk"] = known          # rozhraní ukáže „od X Kč + ?“
             merged.notes.append(f"Známé jízdenky dohromady {known:.0f} Kč (bez chybějících úseků).")
             merged.notes.append("Chybí cena úseků: " + ", ".join(
                 f"{p.origin} → {p.destination} ({p.legs[0].line}, {p.legs[0].carrier or 'dopravce neznámý'})"
@@ -1501,8 +1513,10 @@ def _bare_route(journey: Journey) -> bool:
     return (journey.price is None and not journey.is_hack and journey.provider not in NOT_SELLERS
             and journey.fare_status in (FareStatus.UNKNOWN, FareStatus.NOT_BOOKABLE)
             and not journey.raw.get("partial") and not journey.raw.get("plans")
-            # jedním vlakem jen to, co dopravce sám neprodá (ÖBB EC 117 Ostrava → Kraków)
-            and (len(rides) > 1 or (rides and journey.fare_status is FareStatus.NOT_BOOKABLE))
+            # jedním vlakem to, co dopravce sám neprodá (ÖBB EC 117 Ostrava → Kraków),
+            # nebo vlak bez ceny (ÖBB EC 281 Brno → Budapešť – prodá ho MÁV či ČD)
+            and (len(rides) > 1 or (rides and (journey.fare_status is FareStatus.NOT_BOOKABLE
+                                               or rides[0].mode is Mode.TRAIN)))
             and all(leg.mode in (Mode.TRAIN, Mode.BUS) for leg in rides))
 
 

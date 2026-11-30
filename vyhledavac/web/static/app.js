@@ -576,6 +576,8 @@
 
   function priceText(j) {
     if (j.price != null) return money(j.price);
+    // známá je jen část jízdenek – zbytek je potřeba koupit u dopravce
+    if (j.knownPrice != null) return 'od ' + money(j.knownPrice) + ' + ?';
     return { sold_out: 'Vyprodáno', not_bookable: 'Nelze koupit online' }[j.fareStatus] || 'Cena neznámá';
   }
 

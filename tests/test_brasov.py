@@ -52,7 +52,11 @@ def test_unpriced_provider_route_goes_to_hack():
             Leg("Veselí n.Lužnicí", "Brasov", _at(11, 28), _at(20, 57), Mode.TRAIN, "ČD", "IC 473")]
     assert _bare_route(Journey(provider="ČD", legs=legs, fare_status=FareStatus.UNKNOWN))
     assert not _bare_route(Journey(provider="Plánovač", legs=legs, fare_status=FareStatus.UNKNOWN))
-    assert not _bare_route(Journey(provider="ČD", legs=legs[:1], fare_status=FareStatus.UNKNOWN))
+    # přímý vlak bez ceny (ÖBB EC 281 Brno → Budapešť) ocení jiný prodejce (MÁV) –
+    # hack jich vezme jen pár (MAX_SINGLES); přímý autobus bez ceny ne
+    assert _bare_route(Journey(provider="ČD", legs=legs[:1], fare_status=FareStatus.UNKNOWN))
+    bus = [Leg("Praha", "Brno", _at(10), _at(12, 30), Mode.BUS, "FlixBus", "FlixBus N3271")]
+    assert not _bare_route(Journey(provider="FlixBus", legs=bus, fare_status=FareStatus.UNKNOWN))
 
 
 def test_transitous_ends_at_station_in_foreign_city():

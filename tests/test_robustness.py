@@ -135,3 +135,23 @@ def test_short_city_ride_between_long_legs_is_local():
     journey = Journey(provider="Transitous", legs=[bus, stog, train], fare_status=FareStatus.UNKNOWN)
     plan = _plans(journey)[0]
     assert [seg["kind"] for seg in plan] == ["buy", "local", "buy"]
+
+
+def test_long_browser_queue_is_skipped():
+    """Deset spojů čekalo na ČD přes prohlížeč (102 s) a mezitím vypršel čas –
+    PKP pak už nedostal šanci. Při dlouhé frontě se prohlížeč přeskočí."""
+    import time
+
+    from vyhledavac.hacks.idos_complete import BROWSER_QUEUE_MAX, IdosCompleteHack
+
+    hack = IdosCompleteHack()
+    hack._hard_stop = time.monotonic() + 600
+    hack._browser_queue = {"ČD": 0}
+    assert hack._browser_wait(["ČD"]) is None
+    hack._browser_queue = {"ČD": 1}
+    assert hack._browser_wait(["ČD"]) is None            # krátká fronta – počkat
+    hack._browser_queue = {"ČD": BROWSER_QUEUE_MAX}
+    assert hack._browser_wait(["ČD"]) is not None
+    hack._browser_queue = {"ČD": 1}
+    hack._hard_stop = time.monotonic() + 20                # nestihlo by se
+    assert hack._browser_wait(["ČD"]) is not None

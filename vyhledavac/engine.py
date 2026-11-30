@@ -42,6 +42,10 @@ PartialCallback = Callable[[ProviderResult], None]
 CITY_SOURCES = {"IDS", "MHD", "Transitous"}
 #: Celé hledání (dopravci + hacky) by mělo skončit do tolika sekund…
 SEARCH_BUDGET = 175.0
+#: … u dlouhé cesty přes několik zemí (Třeboň → Londýn, Oslo) víc: jízdenky se
+#: skládají z mnoha kusů a s krátkým limitem zůstávala většina spojů bez ceny.
+SEARCH_BUDGET_LONG = 270.0
+LONG_TRIP_KM = 900.0
 #: … ale hacky mají po doběhnutí dopravců vždy aspoň tolik času na nové dotazy;
 #: po vypršení už odpovídají jen z paměti (dotazy, které už přišly).
 HACK_MIN_TIME = 45.0
@@ -172,7 +176,7 @@ class SearchEngine:
 
         if enable_hacks and self.hacks and city_trip is None:
             base = [j for r in direct for j in r.journeys]
-            deadline = max(started + SEARCH_BUDGET - HACK_GRACE, time.monotonic() + HACK_MIN_TIME)
+            deadline = max(started + search_budget(query) - HACK_GRACE, time.monotonic() + HACK_MIN_TIME)
             hacked = await self._run_hacks(query, base, deadline)
             if hacked:
                 result.journeys.extend(hacked)
@@ -438,6 +442,17 @@ class SearchEngine:
 
     async def __aexit__(self, *exc: Any) -> None:
         await self.aclose()
+
+
+def search_budget(query: SearchQuery) -> float:
+    """Časový rozpočet hledání – u dlouhých mezinárodních cest delší."""
+    from . import geo
+
+    try:
+        distance = geo.trip_km(query.origin, query.destination)
+    except Exception:  # noqa: BLE001 - odhad vzdálenosti nesmí shodit hledání
+        distance = None
+    return SEARCH_BUDGET_LONG if distance is not None and distance >= LONG_TRIP_KM else SEARCH_BUDGET
 
 
 def local_query(query: SearchQuery) -> SearchQuery:
