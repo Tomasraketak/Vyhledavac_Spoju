@@ -228,10 +228,18 @@ class CdProvider(BrowserProvider):
         zahraniční místa česky nebo bez cizí diakritiky („Gdaňsk“, „Gdansk
         Glowny“), ne „Gdańsk“ – když našeptávač nic nenabídne, zkusí další podobu.
         Bez vybrané stanice by hledání jen 90 s čekalo na výsledky."""
-        for text in station_variants(name):
+        variants = list(station_variants(name))
+        for text in variants:
             await session.human_type(input_locator, text, page)
             if await self._pick_suggestion(page, input_locator, text):
                 return
+        # Našeptávač se občas nenačte včas (pomalé načtení stránky) – jednou
+        # ještě znovu a s chvilkou čekání, než se stanice prohlásí za neznámou
+        # (Praha → Bratislava napoprvé „nezná“, napodruhé 5 spojů s cenou).
+        await page.wait_for_timeout(1500)
+        await session.human_type(input_locator, variants[0] if variants else name, page)
+        if await self._pick_suggestion(page, input_locator, variants[0] if variants else name):
+            return
         raise StationNotFoundError(self.name, f"stanici {name!r} web ČD nezná")
 
     async def _pick_suggestion(self, page, input_locator, text: str) -> bool:
