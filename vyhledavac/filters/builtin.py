@@ -368,6 +368,9 @@ class PriceBackfill(Filter):
             notes = list(journey.notes)
             if note not in notes:
                 notes.append(note)
+            if abs(donor.departure - journey.departure) > tolerance:
+                notes.append(f"🎫 Jízdenka je na tentýž vlak už z {donor.origin} – nastoupíte až "
+                             f"v {journey.origin}.")
             out.append(replace(
                 journey,
                 fares=[replace(fare, label=f"prodává {donor.provider}")],
@@ -391,7 +394,7 @@ class Limit(Filter):
 
 
 # ---- pomocné funkce ---------------------------------------------------------
-_TRAIN_NUM_RE = re.compile(r"\d{2,5}")
+_TRAIN_NUM_RE = re.compile(r"\d{2,6}")
 
 
 def _real_transfers(journey: Journey) -> int:
@@ -420,7 +423,8 @@ def _train_numbers(journey: Journey) -> set[str]:
         if leg.mode is Mode.WALK:
             continue
         if leg.line:
-            numbers.update(_TRAIN_NUM_RE.findall(leg.line))
+            # „000382“ (Transitous) = „RJ 382“ (ČD)
+            numbers.update(n.lstrip("0") or "0" for n in _TRAIN_NUM_RE.findall(leg.line))
     return numbers
 
 
@@ -439,13 +443,31 @@ def _matching_donor(
         # Samotné číslo nestačí: "RJ" znamená u ÖBB Railjet a u RegioJetu
         # RegioJet, takže by se daly spárovat dva různé vlaky se stejným
         # číslem. Musí proto sedět odjezd i příjezd.
-        if abs(donor.departure - journey.departure) > tolerance:
-            continue
         if abs(donor.arrival - journey.arrival) > tolerance:
+            continue
+        if abs(donor.departure - journey.departure) > tolerance and not _boards_later(journey, donor):
             continue
         if best is None or (donor.price is not None and donor.price < best.price):
             best = donor
     return best
+
+
+#: Nejvýš o tolik později smí spoj nastoupit do téhož vlaku v jiném nádraží téhož města.
+BOARD_LATER = dt.timedelta(minutes=30)
+
+
+def _boards_later(journey: Journey, donor: Journey) -> bool:
+    """Nastoupí ``journey`` do téhož přímého vlaku jako ``donor`` později, v jiném
+    nádraží téhož města (RJ 382 z Praha-Holešovice 10:41, jízdenka ČD je z Praha
+    hl.n. 10:31)? Jízdenka na delší trasu týmž vlakem platí i od pozdější stanice."""
+    from ..normalize import same_place
+
+    rides = [leg for leg in journey.legs if leg.mode is not Mode.WALK]
+    others = [leg for leg in donor.legs if leg.mode is not Mode.WALK]
+    if len(rides) != 1 or len(others) != 1:
+        return False
+    return (dt.timedelta(0) < journey.departure - donor.departure <= BOARD_LATER
+            and same_place(rides[0].origin, others[0].origin))
 
 
 def _modes(journey: Journey) -> set[Mode]:

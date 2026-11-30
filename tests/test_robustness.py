@@ -166,3 +166,25 @@ def test_db_long_distance_trains_detected():
     flix = leg("Praha", "Brusel", at(16), at(7, day=2), "FlixBus N84", carrier="FlixBus-eu", mode=Mode.BUS)
     assert _needs_db(Journey(provider="Transitous", legs=[ice], fare_status=FareStatus.UNKNOWN))
     assert not _needs_db(Journey(provider="Transitous", legs=[flix], fare_status=FareStatus.UNKNOWN))
+
+
+def test_backfill_price_for_same_train_boarded_later_in_same_city():
+    """RJ 382 z Praha-Holešovice (10:41) bez ceny – ČD ho prodává z Praha hl.n. (10:31)."""
+    from decimal import Decimal
+
+    from vyhledavac.filters.base import FilterPipeline
+    from vyhledavac.models import Fare, FareStatus, Journey, SearchQuery
+
+    donor = Journey(provider="ČD", legs=[leg("Praha hl.n.", "København H", at(10, 31), at(21, 38), "RJ 382",
+                                             carrier="ČD")],
+                    fares=[Fare(amount=Decimal(2282), currency="CZK", amount_czk=Decimal(2282))],
+                    fare_status=FareStatus.PRICED)
+    bare = Journey(provider="Transitous", legs=[leg("Praha-Holešovice", "København H", at(10, 41), at(21, 38),
+                                                    "000382", carrier="DSB")], fare_status=FareStatus.UNKNOWN)
+    other = Journey(provider="Transitous", legs=[leg("Brno hl.n.", "København H", at(10, 41), at(21, 38),
+                                                     "000382", carrier="DSB")], fare_status=FareStatus.UNKNOWN)
+    out = FilterPipeline.from_spec(["price_backfill"]).apply([donor, bare, other],
+                                                             SearchQuery("Praha", "Kodaň", at(8)))
+    by_origin = {j.origin: j for j in out}
+    assert by_origin["Praha-Holešovice"].price == Decimal(2282)
+    assert by_origin["Brno hl.n."].price is None             # jiné město – jiná jízdenka
