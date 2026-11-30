@@ -51,6 +51,10 @@ _FLIX_PRODUCTS = {
 }
 
 
+#: Od kolika let FlixBus veze nezletilého bez doprovodu (se souhlasem rodičů).
+YOUTH_ALONE_AGE = 15
+
+
 @PROVIDERS.register()
 class FlixBusProvider(HttpProvider):
     name = "FlixBus"
@@ -77,6 +81,15 @@ class FlixBusProvider(HttpProvider):
         for passenger in passengers:
             key = _FLIX_PRODUCTS[passenger.category]
             products[key] = products.get(key, 0) + 1
+        if self._needs_escort(products) and any(p.age >= YOUTH_ALONE_AGE for p in passengers):
+            # 15–17 let smí FlixBusem jet sám (s podepsaným souhlasem rodičů), jen
+            # API pro samotnou kategorii children_6_17 vrátí cenu 0 – zaplatí jako
+            # dospělý (s dospělým stojí dítě 6–17 na mezinárodní lince stejně)
+            products = {}
+            for passenger in passengers:
+                key = "adult" if passenger.age >= YOUTH_ALONE_AGE else _FLIX_PRODUCTS[passenger.category]
+                products[key] = products.get(key, 0) + 1
+            self.note("FlixBus: cestující 15–17 let smí jet sám se souhlasem rodičů – cena jako pro dospělého")
         return products
 
     @staticmethod

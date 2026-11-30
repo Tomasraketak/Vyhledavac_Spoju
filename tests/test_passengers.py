@@ -52,6 +52,10 @@ def test_regiojet_isic_student_is_not_sent_as_senior():
     ((Passenger(age=70),), {"senior": 1}),
     ((Passenger(age=40), Passenger(age=10)), {"adult": 1, "children_6_17": 1}),
     ((Passenger(age=40), Passenger(age=3)), {"adult": 1, "children_0_5": 1}),
+    # 15–17 let smí jet sám (souhlas rodičů); API pro samotné děti vrací cenu 0
+    ((Passenger(age=17),), {"adult": 1}),
+    ((Passenger(age=16), Passenger(age=10)), {"adult": 1, "children_6_17": 1}),
+    ((Passenger(age=12),), {"children_6_17": 1}),          # mladší sám nesmí – bez ceny
 ])
 def test_flixbus_products(passengers, products):
     assert FlixBusProvider(cache=MemoryCache())._passenger_products(passengers) == products
