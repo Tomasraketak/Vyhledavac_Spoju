@@ -127,7 +127,7 @@ PREFETCH = 4
 #: Typická doba jednoho dotazu přes prohlížeč (ČD) v sekundách.
 BROWSER_QUERY_S = 22.0
 #: Když na prohlížeč už čeká tolik dotazů, další se zkusí jinde (rychlí prodejci).
-BROWSER_QUEUE_MAX = 3
+BROWSER_QUEUE_MAX = 5
 
 
 @HACKS.register()

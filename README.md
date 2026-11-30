@@ -557,7 +557,7 @@ dotaz na dopravce trvá 3–20 s. Proto:
   blokací a Vy se ptáme jen na cesty z/do Norska);
 * zablokovaná DB (403 i v prohlížeči) se 30 minut neptá – dřív každé hledání
   čekalo ~25 s;
-* když na prohlížeč (ČD) čekají už 3 dotazy nebo by dotaz nestihl časový
+* když na prohlížeč (ČD) čeká už 5 dotazů nebo by dotaz nestihl časový
   limit, kus se ocení u rychlých prodejců (PKP, RegioJet, IDOS…) – dřív deset
   spojů čekalo ve frontě (Ostrava → Krakov 102 s) a na PKP pak nezbyl čas;
 * cesty nad 900 km (Třeboň → Londýn, Oslo) mají místo ~3 minut ~4,5 minuty
