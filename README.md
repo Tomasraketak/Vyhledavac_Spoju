@@ -552,9 +552,19 @@ dotaz na dopravce trvá 3–20 s. Proto:
   ZSSK jen po Slovensku a do sousedních zemí (Trnava → Rotterdam jeho
   e-shop neprodá, zjištění trvalo přes minutu);
 * začátky několika lomů se ptají **najednou**, ne po jednom;
-* engine pouští až 16 dotazů souběžně (na jeden web nejvýš 4);
-* zablokovaná DB (403 i v prohlížeči) se 3 hodiny neptá – dřív každé hledání
+* engine pouští až 16 dotazů souběžně (na jeden web nejvýš 4; na Vy a DB
+  jen po jednom – jejich ochrany AWS WAF a Akamai reagují na dávky dotazů
+  blokací a Vy se ptáme jen na cesty z/do Norska);
+* zablokovaná DB (403 i v prohlížeči) se 30 minut neptá – dřív každé hledání
   čekalo ~25 s;
+* když na prohlížeč (ČD) čekají už 3 dotazy nebo by dotaz nestihl časový
+  limit, kus se ocení u rychlých prodejců (PKP, RegioJet, IDOS…) – dřív deset
+  spojů čekalo ve frontě (Ostrava → Krakov 102 s) a na PKP pak nezbyl čas;
+* cesty nad 900 km (Třeboň → Londýn, Oslo) mají místo ~3 minut ~4,5 minuty
+  (`SEARCH_BUDGET_LONG`) – skládají se z mnoha jízdenek;
+* prohlížeč, jehož stránka se nenačetla (shop ÖBB, DB), se hned zavře a pro
+  další dotazy už nový nevzniká – dřív jedno hledání nechalo běžet desítky
+  Chromií a zabralo přes 10 GB paměti;
 * `--trace` i diagnostický soubor ukazují čas dopravců i každého hacku
   (`⏱ hack idos_complete: 127 s`).
 
@@ -601,6 +611,20 @@ skládají z jiných prodejců:
   a tentýž dálkový autobus z plánovače a od dopravce se ukáže jen jednou;
 * `obb_partial` doplní částečné jízdenky ÖBB (do Utrechtu, Berlína…), začátek
   či konec v Česku i přes e-shop IDOS;
+* tentýž vlak, který plánovač poskládal z dat dvou dopravců (Eurostar 9113
+  Brusel → Lille → Londýn, Öresundståg po stanicích, TGV 9578 Karlsruhe →
+  Štrasburk → Paříž), se před oceněním spojí do jednoho úseku – po kouscích
+  ho nikdo neprodává;
+* krátká jízda MHD mezi dálkovými spoji (S-tog z autobusového terminálu
+  Dybbølsbro na hlavní nádraží v Kodani, metro v Praze) je jízdenka na místě,
+  ne dotaz na prodejce;
+* velká nádraží bez jména města (St Pancras, Gare de Lyon, Bercy, Termini…)
+  se prodejcům posílají jako město – dřív Eurostar dostal „St-Pancras-
+  International“ a „Gare“ a nenašel nic;
+* přímý vlak, který zdroj vrátil bez ceny (EC Brno → Budapešť od ÖBB), ocení
+  jiný prodejce (MÁV, ČD) – nejvýš 4 takové na hledání; vlaky ČD z dat
+  Transitous („Ceske Drahy“) a EC ZSSK po Česku nabídne i ČD;
+* spoj, u kterého je známá cena jen části jízdenek, ukazuje „od X Kč + ?“;
 * **německé regionální vlaky** (RE, RB, S-Bahn), které prodává jen DB, se ocení
   odhadem podle pevného ceníku (`de_regional.py`): Deutschlandtarif – oficiální
   Preisliste (Teil J, stav 14. 12. 2025), cena pro každý km 1–2000 km, 2. třída

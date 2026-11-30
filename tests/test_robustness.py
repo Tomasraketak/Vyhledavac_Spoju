@@ -155,3 +155,14 @@ def test_long_browser_queue_is_skipped():
     hack._browser_queue = {"ČD": 1}
     hack._hard_stop = time.monotonic() + 20                # nestihlo by se
     assert hack._browser_wait(["ČD"]) is not None
+
+
+def test_db_long_distance_trains_detected():
+    """Když DB odmítá dotazy, trasy s ICE/IC DB jdou při oceňování dozadu."""
+    from vyhledavac.hacks.idos_complete import _needs_db
+    from vyhledavac.models import FareStatus, Journey
+
+    ice = leg("Dresden Hbf", "Frankfurt (Main) Hbf", at(12), at(16), "ICE 1558", carrier="DB Fernverkehr AG")
+    flix = leg("Praha", "Brusel", at(16), at(7, day=2), "FlixBus N84", carrier="FlixBus-eu", mode=Mode.BUS)
+    assert _needs_db(Journey(provider="Transitous", legs=[ice], fare_status=FareStatus.UNKNOWN))
+    assert not _needs_db(Journey(provider="Transitous", legs=[flix], fare_status=FareStatus.UNKNOWN))

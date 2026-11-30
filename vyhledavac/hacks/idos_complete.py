@@ -54,6 +54,9 @@ from .base import SearchFn, TravelHack, combine
 log = logging.getLogger(__name__)
 
 MAX_JOURNEYS = 10
+#: … u dlouhé cesty (hacky mají aspoň ``LONG_HACK_TIME`` s) víc.
+MAX_JOURNEYS_LONG = 14
+LONG_HACK_TIME = 190.0
 #: … z toho nejvýš tolik přímých vlaků bez ceny (ÖBB EC Brno → Budapešť bez ceny,
 #: tentýž vlak prodá MÁV) – dotaz na trasu poslouží i ostatním.
 MAX_SINGLES = 4
@@ -161,10 +164,17 @@ class IdosCompleteHack(TravelHack):
                 <= query.window_end + query.window]
         # jednodušší spoje dřív: přímý EC Olomouc → Varšava se ocení snáz (a víc
         # zajímá) než pět přestupů přes osobáky, které online nikdo neprodá
+        # Když DB neodpovídá (Akamai), trasy s dálkovými vlaky DB dozadu – ocenit
+        # nepůjdou a spotřebovaly by čas trasám přes FlixBus, ČD nebo Eurostar
+        db_down = _db_blocked(search)
         todo.sort(key=lambda j: (not query.within_window(j.departure), j.price is not None,
+                                 db_down and _needs_db(j),
                                  j.provider != "IDS", _ride_count(j) > 2, j.provider not in ROUTE_SOURCES))
         todo = _distinct_trips(todo, journeys)
-        todo, later = todo[:MAX_JOURNEYS], todo[MAX_JOURNEYS:MAX_JOURNEYS + MAX_FROM_MEMORY]
+        # dlouhá cesta má víc času (engine.SEARCH_BUDGET_LONG) – na víc tras
+        engine_left = getattr(getattr(search, "__self__", None), "hack_time_left", lambda: None)()
+        count = MAX_JOURNEYS_LONG if engine_left is not None and engine_left >= LONG_HACK_TIME else MAX_JOURNEYS
+        todo, later = todo[:count], todo[count:count + MAX_FROM_MEMORY]
         # Výsledky dotazů podle (odkud, kam): dotaz z 8:00 Budějovice → Praha
         # vrátí i vlak v 10:10, další spoj se tedy už ptát nemusí.
         self._seen: dict[tuple[str, str, bool, bool], list[Journey]] = {}
@@ -979,6 +989,25 @@ class IdosCompleteHack(TravelHack):
                 return regional
         trace("✗ tentýž spoj nikdo neprodává")
         return None
+
+
+def _db_blocked(search: SearchFn) -> bool:
+    """Odmítá DB dotazy (zapamatovaná blokace Akamai, nebo zablokovaná při tomto hledání)?"""
+    engine = getattr(search, "__self__", None)
+    if engine is None:
+        return False
+    if "DB" in getattr(engine, "_leg_blocked", set()):
+        return True
+    try:
+        return bool(engine.cache.get("DB", "blocked"))
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _needs_db(journey: Journey) -> bool:
+    """Jede spoj dálkovým vlakem DB (ICE/IC po Německu), který prodává jen DB?"""
+    return any(leg.mode is Mode.TRAIN and "db fernverkehr" in normalize(leg.carrier or "")
+               for leg in journey.legs)
 
 
 def _ride_count(journey: Journey) -> int:
