@@ -34,7 +34,8 @@ class DepartureWindow(Filter):
         window = dt.timedelta(hours=float(hours)) if hours is not None else query.window
         end = query.departure + window
         inside = [j for j in journeys if query.departure <= j.departure <= end]
-        if not any(j.price is not None for j in inside):
+        need_more = (not inside) if query.connections_only else (not any(j.price is not None for j in inside))
+        if need_more:
             # v okně nic s cenou (Sofie → Segedín: jediný oceněný vlak jede až ve 22:00)
             # – ukážeme i další půlden, ať uživatel vidí aspoň nejbližší použitelný spoj
             end += window
@@ -162,6 +163,8 @@ class RequirePrice(Filter):
     label = "Pouze s cenou"
 
     def apply(self, journeys: list[Journey], query: SearchQuery) -> list[Journey]:
+        if query.connections_only:
+            return journeys
         return [j for j in journeys if j.price is not None]
 
 
@@ -348,6 +351,8 @@ class PriceBackfill(Filter):
     label = "Doplnit ceny od jiných dopravců"
 
     def apply(self, journeys: list[Journey], query: SearchQuery) -> list[Journey]:
+        if query.connections_only:
+            return journeys
         tolerance = dt.timedelta(minutes=float(self.options.get("tolerance_minutes", 5)))
         donors = [(j, _train_numbers(j)) for j in journeys if j.price is not None and not j.is_hack]
         donors = [(j, nums) for j, nums in donors if nums]

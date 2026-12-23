@@ -98,6 +98,8 @@
     direct: false,
     buffer: 0,
     onlyPriced: store.get('onlyPriced', false),
+    // pouze spojení (jízdní řád) bez zjišťování cen a bez travel hacků
+    connectionsOnly: store.get('connectionsOnly', false),
     // jen regionální vlaky v Německu a Rakousku – posílá se se hledáním (ptá se tak i DB a ÖBB)
     regional: store.get('regional', false),
     pareto: store.get('pareto', true),
@@ -309,9 +311,10 @@
     return {
       from: fFrom.value.trim(), to: fTo.value.trim(), date: fDate.value, time: fTime.value,
       passengers: S.pax.map((p, i) => ({ age: Number(p.age), isic: p.isic, skFree: p.skFree, dTicket: p.dTicket, passes: passesFor(i) })),
-      providers, hacks: [...S.hacksOn], regional: S.regional,
+      providers, hacks: S.connectionsOnly ? [] : [...S.hacksOn], regional: S.regional,
       trainsOnly,
-      roundTrip: fRet.value || null,
+      connectionsOnly: S.connectionsOnly,
+      roundTrip: S.connectionsOnly ? null : (fRet.value || null),
     };
   }
 
@@ -334,7 +337,7 @@
     S.off.clear();
     S.data = {
       done: false,
-      query: { from: body.from, to: body.to, departure: `${body.date}T${body.time}`, roundTrip: body.roundTrip, trainsOnly: body.trainsOnly },
+      query: { from: body.from, to: body.to, departure: `${body.date}T${body.time}`, roundTrip: body.roundTrip, trainsOnly: body.trainsOnly, connectionsOnly: body.connectionsOnly },
       providers: body.providers.map(name => ({ name, status: 'running', detail: 'hledám…' })),
       problems: [], journeys: [],
     };
@@ -499,6 +502,7 @@
   const priceKey = j => j.roundTrip ? j.roundTrip.price : (j.price == null ? Infinity : j.price * (roundTripOn() ? 2 : 1));
   const roundTrip = j => j.roundTrip;
   function roundTripOn() { return !!(S.data && S.data.query && S.data.query.roundTrip); }
+  function connectionsOnlyOn() { return !!(S.data && S.data.query && S.data.query.connectionsOnly); }
   const SORTERS = {
     fastest: (a, b) => a.minutes - b.minutes || a.depM - b.depM,
     fewest: (a, b) => a.realTransfers - b.realTransfers || a.minutes - b.minutes,
@@ -507,16 +511,18 @@
   };
 
   function visibleJourneys() {
+    const connOnly = connectionsOnlyOn();
+    const activeSort = connOnly && S.sort === 'cheapest' ? 'earliest' : S.sort;
     return getEnriched()
       .filter(j => j.groups.every(g => S.modes.includes(g)))
       .filter(j => !S.direct || j.realTransfers === 0)
       .filter(j => S.maxT === 'any' || j.realTransfers <= Number(S.maxT))
       .filter(j => j.realTransfers === 0 || j.minWait >= S.buffer)
       .filter(j => !j.carriers.some(c => S.off.has(c)))
-      .filter(j => !S.onlyPriced || j.price != null)
-      .filter(j => !S.pareto || !j.dominated)
+      .filter(j => connOnly || !S.onlyPriced || j.price != null)
+      .filter(j => connOnly || !S.pareto || !j.dominated)
       .filter(sameDepartureFilter())
-      .sort(SORTERS[S.sort]);
+      .sort(SORTERS[activeSort]);
   }
 
   // Spoje se stejným odjezdem: nechat jen ty, které za něco stojí.
@@ -576,6 +582,7 @@
 
   function priceText(j) {
     if (j.price != null) return money(j.price);
+    if (connectionsOnlyOn()) return 'Pouze spojení';
     // známá je jen část jízdenek – zbytek je potřeba koupit u dopravce
     if (j.knownPrice != null) return 'od ' + money(j.knownPrice) + ' + ?';
     return { sold_out: 'Vyprodáno', not_bookable: 'Nelze koupit online' }[j.fareStatus] || 'Cena neznámá';
@@ -674,6 +681,8 @@
       + pill('train', 'Vlaky', 'train-front', !all && S.modes.includes('train'))
       + pill('bus', 'Autobusy', 'bus', !all && S.modes.includes('bus'))
       + pill('city', 'MHD · tram · metro', 'tram-front', !all && S.modes.includes('city'))
+      + `<span class="vsep"></span>`
+      + `<button type="button" class="pill" data-act="connections-only" aria-pressed="${S.connectionsOnly}" title="Vyhledá jen jízdní řád bez zjišťování cen a bez travel hacků – výrazně rychlejší">${icon('clock', 16)}Pouze spojení (bez cen)</button>`
       + `<span class="vsep"></span>`
       + `<button class="btn btn-secondary adv-btn" type="button" data-act="pass" aria-expanded="${S.pass}">${icon('user', 16)}<span>${esc(passengerSummary())}</span>${icon(S.pass ? 'chevron-up' : 'chevron-down', 16)}</button>`
       + `<button class="btn btn-secondary adv-btn" type="button" data-act="adv" aria-expanded="${S.adv}">${icon('sliders-horizontal', 16)}<span>Pokročilé možnosti</span>`
@@ -819,7 +828,7 @@
     const n = list.length, total = S.data.journeys.length;
     const hidden = total - n;
     head.innerHTML = `<h2>${esc(q.from)} → ${esc(q.to)}</h2>
-      <div class="meta">${dateT} · odjezd od ${hhmm(q.departure)} · ${n} ${pl(n, 'spojení', 'spojení', 'spojení')}${hidden > 0 ? ` (${hidden} skryto filtry)` : ''}${S.searching ? ' · hledám dál…' : ''}`
+      <div class="meta">${dateT} · odjezd od ${hhmm(q.departure)}${q.connectionsOnly ? ' · <strong>pouze spojení (bez cen)</strong>' : ''} · ${n} ${pl(n, 'spojení', 'spojení', 'spojení')}${hidden > 0 ? ` (${hidden} skryto filtry)` : ''}${S.searching ? ' · hledám dál…' : ''}`
       + ` · <button type="button" class="link-btn" data-act="calendar" title="Srovnat nejnižší ceny v okolních dnech (±3 dny)">${icon('bar-chart-2', 13)} okolní dny (±3)</button>`
       + `${S.sid ? ` · <button type="button" class="link-btn" data-act="diag-download" title="Textový soubor se vším o tomto hledání – pošlete ho místo snímků obrazovky">${icon('download', 13)} diagnostika (.txt)</button>` : ''}</div>`;
   }
@@ -1015,7 +1024,7 @@
     const total = S.data ? S.data.journeys.length : 0;
     const lines = [
       `Zobrazeno ${visibleJourneys().length} z ${total} spojení, řazení ${S.sort}, měna ${S.cur}`,
-      `Filtry: druhy ${[...S.modes].join(', ') || '–'}, přestupy ${S.maxT}, jen přímé ${S.direct ? 'ano' : 'ne'}, rezerva +${S.buffer} min, jen s cenou ${S.onlyPriced ? 'ano' : 'ne'}, regionální ${S.regional ? 'ano' : 'ne'}, skrýt dražší i pomalejší ${S.pareto ? 'ano' : 'ne'}, skrýt horší se stejným odjezdem ${S.sameDep ? 'ano' : 'ne'}`,
+      `Filtry: druhy ${[...S.modes].join(', ') || '–'}, přestupy ${S.maxT}, jen přímé ${S.direct ? 'ano' : 'ne'}, rezerva +${S.buffer} min, pouze spojení (bez cen) ${S.connectionsOnly ? 'ano' : 'ne'}, jen s cenou ${S.onlyPriced ? 'ano' : 'ne'}, regionální ${S.regional ? 'ano' : 'ne'}, skrýt dražší i pomalejší ${S.pareto ? 'ano' : 'ne'}, skrýt horší se stejným odjezdem ${S.sameDep ? 'ano' : 'ne'}`,
       `Skrytí dopravci: ${[...S.off].join(', ') || '–'}`,
       `Zapnuté zdroje v prohlížeči: ${S.providersOn ? [...S.providersOn].join(', ') : '–'}`,
       `Prohlížeč: ${navigator.userAgent}`,
@@ -1039,6 +1048,35 @@
     const body = $('#diag-body');
     if (!body || !$('#diag').open) return;
     body.innerHTML = `<pre>${esc(diagText())}</pre><button class="btn btn-ghost" type="button" data-act="diag-copy">kopírovat</button>${S.sid ? '<button class="btn btn-ghost" type="button" data-act="diag-download">stáhnout celou diagnostiku hledání (.txt)</button>' : ''}`;
+  }
+
+  async function renderMcp() {
+    const box = $('#mcp-box');
+    const body = $('#mcp-body');
+    if (!box || !body || !box.open) return;
+    if (!S.mcpConfig) {
+      body.innerHTML = '<p class="muted">Načítám konfiguraci MCP serveru…</p>';
+      try {
+        const res = await fetch('/api/mcp-config');
+        S.mcpConfig = await res.json();
+      } catch (e) {
+        body.innerHTML = '<p class="muted">Konfiguraci MCP serveru se nepodařilo načíst.</p>';
+        return;
+      }
+    }
+    const cfg = S.mcpConfig;
+    const stdioJson = JSON.stringify(cfg.stdio, null, 2);
+    const httpJson = JSON.stringify({ mcpServers: cfg.http.mcpServers }, null, 2);
+    body.innerHTML = `<p class="muted" style="margin:10px 0 6px">Připojte Vyhledávač spojů do <strong>Claude Desktop</strong> (<code>claude_desktop_config.json</code>) nebo <strong>Antigravity</strong> (<code>mcp_config.json</code>). K dispozici jsou nástroje <code>search_connections</code>, <code>search_timetable</code> (rychlé spojení bez cen), <code>search_stations</code>, <code>price_calendar</code> a <code>list_providers</code>.</p>
+      <div class="sec-title" style="margin:12px 0 4px">Claude Desktop / Antigravity (stdio – doporučeno)</div>
+      <pre>${esc(stdioJson)}</pre>
+      <button class="btn btn-ghost" type="button" data-act="mcp-copy" data-key="stdio">kopírovat JSON</button>
+      <div class="sec-title" style="margin:14px 0 4px">Claude Code (příkazová řádka)</div>
+      <pre>${esc(cfg.claudeCodeCommand)}</pre>
+      <button class="btn btn-ghost" type="button" data-act="mcp-copy" data-key="claudeCode">kopírovat příkaz</button>
+      <div class="sec-title" style="margin:14px 0 4px">Volitelně: Streamable HTTP server</div>
+      <pre>${esc(cfg.http.startCommand + '\n\n' + httpJson)}</pre>
+      <button class="btn btn-ghost" type="button" data-act="mcp-copy" data-key="http">kopírovat HTTP JSON</button>`;
   }
 
   function renderProblems() {
@@ -1082,24 +1120,33 @@
       if (!bc || SORTERS.cheapest(j, bc) < 0) bc = j;
       if (!be || SORTERS.earliest(j, be) < 0) be = j;
     }
+    const connOnly = connectionsOnlyOn();
+    const activeSort = connOnly && S.sort === 'cheapest' ? 'earliest' : S.sort;
     const rt = roundTripOn();
     const cheapVal = bc && isFinite(priceKey(bc)) ? money(priceKey(bc)) : '—';
     const tabs = [
       ['fastest', 'Nejrychlejší', bf ? dur(bf.minutes) : '—'],
       ['fewest', 'Nejméně přestupů', bt ? (bt.realTransfers ? pl(bt.realTransfers, '1 přestup', `${bt.realTransfers} přestupy`, `${bt.realTransfers} přestupů`) : 'Přímé') : '—'],
-      ['cheapest', rt ? 'Nejlevnější (tam i zpět)' : 'Nejlevnější', cheapVal],
+      ...(!connOnly ? [['cheapest', rt ? 'Nejlevnější (tam i zpět)' : 'Nejlevnější', cheapVal]] : []),
       ['earliest', 'Nejdřívější odjezd', be ? hhmm(be.dep) : '—'],
     ];
     $('#tabs').innerHTML = tabs.map(([k, label, val]) =>
-      `<button type="button" role="tab" class="sort-tab" aria-selected="${S.sort === k}" data-act="sort" data-key="${k}"><span class="t-label">${label}</span><span class="t-val">${esc(val)}</span></button>`).join('');
+      `<button type="button" role="tab" class="sort-tab" aria-selected="${activeSort === k}" data-act="sort" data-key="${k}"><span class="t-label">${label}</span><span class="t-val">${esc(val)}</span></button>`).join('');
   }
 
   function renderChips() {
     const box = $('#chips');
     if (!S.data) { box.innerHTML = ''; return; }
     const needsResearch = S.data.query && S.data.query.trainsOnly && !(S.modes.length === 1 && S.modes[0] === 'train');
-    const hint = needsResearch
-      ? `<div class="mode-hint">${icon('info', 15)}<span>Tohle hledání proběhlo jen pro vlaky. Pro zahrnutí autobusů nebo MHD spusťte hledání znovu.</span><button type="button" class="btn btn-secondary" data-act="research">Hledat znovu</button></div>` : '';
+    const modeChanged = S.data.query && !!S.data.query.connectionsOnly !== !!S.connectionsOnly;
+    const hints = [];
+    if (needsResearch) {
+      hints.push(`<div class="mode-hint">${icon('info', 15)}<span>Tohle hledání proběhlo jen pro vlaky. Pro zahrnutí autobusů nebo MHD spusťte hledání znovu.</span><button type="button" class="btn btn-secondary" data-act="research">Hledat znovu</button></div>`);
+    }
+    if (modeChanged) {
+      hints.push(`<div class="mode-hint">${icon('info', 15)}<span>${S.connectionsOnly ? 'Zapnuli jste režim pouze spojení (bez cen).' : 'Vypnuli jste režim bez cen – pro zjištění cen spusťte hledání znovu.'}</span><button type="button" class="btn btn-secondary" data-act="research">Hledat znovu</button></div>`);
+    }
+    const hint = hints.join('');
     if (!S.data.journeys.length) { box.innerHTML = hint; return; }
     const carriers = new Map();
     getEnriched().forEach(j => j.vehicles.forEach(v => {
@@ -1188,8 +1235,9 @@
     const orig = j.price != null ? originalFare(j) : '';
     if (orig) subParts.push(orig);
     if (seats != null && seats <= 6) subParts.push(pl(seats, 'zbývá 1 místo', `zbývají ${seats} místa`, `zbývá ${seats} míst`));
-    const stillPricing = j.price == null && S.searching && (providerStatus(j.provider) || {}).status === 'running';
-    const buyLabel = j.price != null ? 'Koupit' : 'U dopravce';
+    const connOnly = connectionsOnlyOn();
+    const stillPricing = !connOnly && j.price == null && S.searching && (providerStatus(j.provider) || {}).status === 'running';
+    const buyLabel = j.price != null ? 'Koupit' : (connOnly ? 'Jízdní řád' : 'U dopravce');
 
     return `<article class="jr ${isOpen ? 'open' : ''}" data-id="${esc(j.id)}">
       <div class="jr-head" role="button" tabindex="0" data-act="toggle" data-key="${esc(j.id)}" aria-expanded="${isOpen}">
@@ -1260,13 +1308,16 @@
       }
     });
 
+    const connOnly = connectionsOnlyOn();
     const fare = bestFare(j);
     const rows = [
       ['Doba jízdy', dur(j.minutes)],
       ['Přestupy', j.realTransfers ? String(j.realTransfers) : 'Přímé'],
       ['Zdroj dat', j.provider],
-      ['Cena', priceText(j) + (originalFare(j) ? ` (${originalFare(j)})` : '')],
     ];
+    if (!connOnly || j.price != null) {
+      rows.push(['Cena', priceText(j) + (originalFare(j) ? ` (${originalFare(j)})` : '')]);
+    }
     if (j.roundTrip) rows.push(['Tam i zpět', `${money(j.roundTrip.price)} – ${j.roundTrip.how.join('; ')}`]);
     // "od" je u ÖBB jen předložka k ceně ("od 22 €"), jako tarif nic neříká.
     const fareLabel = fare && fare.label !== 'od' ? fare.label : '';
@@ -1298,7 +1349,7 @@
       <aside class="summary"><div class="sec-title" style="margin:0">Souhrn</div>
         <div class="rows">${rows.map(([k, v]) => `<div class="row"><span>${k}</span><strong>${esc(v)}</strong></div>`).join('')}</div>
         ${faresHtml}${notes}${segments}
-        ${j.price == null && j.fareStatus === 'unknown' ? '<p>Cenu tento zdroj neuvádí – ověřte ji u dopravce.</p>' : ''}
+        ${!connOnly && j.price == null && j.fareStatus === 'unknown' ? '<p>Cenu tento zdroj neuvádí – ověřte ji u dopravce.</p>' : ''}
         ${j.link ? `<button class="btn btn-primary buy" type="button" data-act="buy" data-key="${esc(j.id)}"><span>${j.price != null ? 'Koupit u ' : 'Otevřít u '}${esc(j.provider)}</span>${icon('arrow-up-right', 18)}</button>` : ''}
         <div class="summary-tools">
           <button class="btn btn-secondary" type="button" data-act="copy-itin" data-key="${esc(j.id)}">${icon('copy', 14)}<span>Kopírovat</span></button>
@@ -1315,7 +1366,7 @@
     const lines = [
       `${first.from} → ${last.to} (${dateStr})`,
       `Čas: ${hhmm(j.dep)}–${hhmm(j.arr)} (${dur(j.minutes)}, ${j.realTransfers ? pl(j.realTransfers, '1 přestup', `${j.realTransfers} přestupy`, `${j.realTransfers} přestupů`) : 'přímé'})`,
-      `Cena: ${priceText(j)} · ${j.provider}`,
+      connectionsOnlyOn() && j.price == null ? `Zdroj: ${j.provider} (pouze spojení bez cen)` : `Cena: ${priceText(j)} · ${j.provider}`,
     ];
     if (j.roundTrip) lines.push(`Tam i zpět: ${money(j.roundTrip.price)} (${j.roundTrip.how.join('; ')})`);
     lines.push('');
@@ -1415,6 +1466,7 @@
     store.set('pax', S.pax);
     store.set('passes', S.passes);
     store.set('onlyPriced', S.onlyPriced);
+    store.set('connectionsOnly', S.connectionsOnly);
     store.set('regional', S.regional);
     store.set('pareto', S.pareto);
     store.set('sameDep', S.sameDep);
@@ -1432,6 +1484,7 @@
       let m = S.modes.length === ALL_GROUPS.length ? [key] : (S.modes.includes(key) ? S.modes.filter(x => x !== key) : [...S.modes, key]);
       S.modes = m.length ? m : [...ALL_GROUPS];
     },
+    'connections-only'() { S.connectionsOnly = !S.connectionsOnly; },
     adv() { S.adv = !S.adv; if (S.adv) S.pass = false; },
     pass() { S.pass = !S.pass; if (S.pass) S.adv = false; },
     qdate(key) { fDate.value = key; },
@@ -1509,6 +1562,19 @@
     'diag-download'() { downloadDiag(); return false; },
     'diag-copy'() {
       navigator.clipboard.writeText(diagText()).then(() => toast('Diagnostika je ve schránce.'), () => toast('Kopírování se nepovedlo – označte text ručně.'));
+      return false;
+    },
+    'mcp-copy'(key) {
+      if (!S.mcpConfig) return false;
+      const text = key === 'claudeCode'
+        ? S.mcpConfig.claudeCodeCommand
+        : key === 'http'
+          ? JSON.stringify({ mcpServers: S.mcpConfig.http.mcpServers }, null, 2)
+          : JSON.stringify(S.mcpConfig.stdio, null, 2);
+      navigator.clipboard.writeText(text).then(
+        () => toast('Konfigurace MCP zkopírována do schránky.', 'copy'),
+        () => toast('Kopírování se nepovedlo – označte text ručně.')
+      );
       return false;
     },
     'copy-itin'(key) {
@@ -1610,6 +1676,7 @@
     }).catch(() => {});
   }, 20000);
   $('#diag').addEventListener('toggle', renderDiag);
+  if ($('#mcp-box')) $('#mcp-box').addEventListener('toggle', renderMcp);
 
   // ---- start ---------------------------------------------------------------
   initForm();

@@ -16,6 +16,7 @@ dev = ["pytest>=8", "pytest-asyncio>=0.23"]
 
 [project.scripts]
 vyhledavac = "vyhledavac.cli:main"
+vyhledavac-mcp = "vyhledavac.mcp:main"
 
 [tool.setuptools.packages.find]
 include = ["vyhledavac*"]

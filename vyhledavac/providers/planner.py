@@ -157,7 +157,8 @@ class PlannerProvider(HttpProvider):
             tries.append((origins[-1], destinations[-1]))
         data: dict[str, Any] = {}
         for origin, destination in tries:
-            params = {"fromPlace": origin, "toPlace": destination, "numItineraries": 6,
+            params = {"fromPlace": origin, "toPlace": destination,
+                      "numItineraries": 10 if query.connections_only else 6,
                       "time": query.departure.astimezone(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}
             # čistě vlakové spojení, jinak vše pozemní – bez letadel
             params["transitModes"] = "RAIL" if query.trains_only else transitous.GROUND_MODES
@@ -178,7 +179,7 @@ class PlannerProvider(HttpProvider):
             journeys.append(journey)
         until = scope_end(query, [j.departure for j in journeys])
         journeys = sorted((j for j in journeys if j.departure <= until), key=lambda j: (j.departure, j.arrival))
-        return journeys[:PRICE_SCOPE_COUNT]
+        return journeys if query.connections_only else journeys[:PRICE_SCOPE_COUNT]
 
     def to_journey(self, it: dict[str, Any], query: SearchQuery) -> Journey | None:
         legs: list[Leg] = []
@@ -221,6 +222,8 @@ class PlannerProvider(HttpProvider):
             return None
         journey = Journey(provider=self.name, legs=legs, fare_status=FareStatus.UNKNOWN,
                           deep_link="https://transitous.org/")
+        if query.connections_only:
+            return journey
         plan: list[dict] = []
         for k, (leg, length) in enumerate(rides):
             kind = "local" if is_local(leg, length) else "buy"

@@ -120,6 +120,8 @@ class CityTransitProvider(HttpProvider):
         if not rides:
             journey.notes.append("Pěšky – jízdenka není potřeba.")
             return journey
+        if query.connections_only:
+            return journey
         minutes = (rides[-1].arrival - rides[0].departure).total_seconds() / 60
         found = city.ticket_for(trip, len(rides), minutes)
         if found is None:

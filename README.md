@@ -175,14 +175,70 @@ python -m vyhledavac Praha Brno --json        # strojově čitelný výstup
 python -m vyhledavac Třeboň Lublaň --hacks idos_complete --trace   # vypisuje, jak hledá lomy jízdenek
 python -m vyhledavac Rijeka Olomouc --trains --hacks idos_complete  # jen vlaky (IDOS „vlaky“, plánovač RAIL)
 python -m vyhledavac Praha Mnichov --dticket --regional   # mám Deutschlandticket, v DE/AT jen regionální vlaky
+python -m vyhledavac Praha Vídeň --bez-cen                # pouze spojení (jízdní řád) bez vyhledávání cen – rychlé
 
 # webové rozhraní (otevře prohlížeč)
 python -m vyhledavac.web
 python -m vyhledavac.web --port 8080 --no-browser
 
+# MCP server pro Claude Desktop / Claude Code / Antigravity
+python -m vyhledavac.mcp                  # stdio transport (výchozí)
+python -m vyhledavac.mcp --print-config   # vypíše hotovou konfiguraci k vložení
+python -m vyhledavac.mcp --http           # volitelně Streamable HTTP na http://127.0.0.1:8766/mcp
+
 # starší okenní rozhraní (tkinter)
 python -m vyhledavac.gui
 ```
+
+### MCP server (Claude Desktop, Claude Code, Antigravity)
+
+Vyhledávač obsahuje vestavěný **MCP (Model Context Protocol)** server bez dalších
+závislostí, takže ho lze přímo připojit k AI asistentům jako **Claude Desktop**,
+**Claude Code** nebo **Antigravity**.
+
+Hotovou konfiguraci s přesnou cestou k vašemu `.venv` vypíše:
+
+```bash
+.venv/bin/python -m vyhledavac.mcp --print-config
+# na Windows:
+.venv\Scripts\python.exe -m vyhledavac.mcp --print-config
+```
+
+*(Stejnou konfiguraci najdete také přímo ve webovém rozhraní dole v sekci **MCP server (Claude / Antigravity)**.)*
+
+**Claude Desktop** (`claude_desktop_config.json`) a **Antigravity** (`mcp_config.json`):
+
+```json
+{
+  "mcpServers": {
+    "vyhledavac-spoju": {
+      "command": "/cesta/k/Vyhledavac_Spoju/.venv/bin/python",
+      "args": ["-m", "vyhledavac.mcp"],
+      "cwd": "/cesta/k/Vyhledavac_Spoju"
+    }
+  }
+}
+```
+
+**Claude Code**:
+
+```bash
+claude mcp add vyhledavac-spoju -- /cesta/k/Vyhledavac_Spoju/.venv/bin/python -m vyhledavac.mcp
+```
+
+**Volitelně Streamable HTTP** (pokud preferujete připojení přes lokální URL):
+
+```bash
+.venv/bin/python -m vyhledavac.mcp --http --port 8766
+# koncový bod: http://127.0.0.1:8766/mcp (healthcheck: /health)
+```
+
+Dostupné MCP nástroje:
+- `search_connections` – plné vyhledání spojení s cenami, slevami, skupinami, předplatným IDS i travel hacky (s parametrem `connections_only: true` také jen jízdní řád bez cen),
+- `search_timetable` – rychlé vyhledání **pouze spojení (jízdního řádu) bez cen** (obvykle 1–3 s),
+- `search_stations` – našeptávač stanic, zastávek, měst a tarifních zón IDS,
+- `price_calendar` – cenový kalendář (±3 až ±7 dní),
+- `list_providers` – přehled dopravců, travel hacků, slevových karet a systémů IDS.
 
 ### Jak program přemýšlí (`--trace`)
 

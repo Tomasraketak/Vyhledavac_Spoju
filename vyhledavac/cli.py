@@ -80,6 +80,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--flex", nargs="?", type=int, const=7, default=None, metavar="DNY",
                         help="cenový kalendář: porovnat nejnižší ceny v okolí data "
                              "(výchozí 7 dní, tj. ±3 dny; max. 14)")
+    parser.add_argument("--bez-cen", "--no-prices", dest="connections_only", action="store_true",
+                        help="hledat pouze spojení (jízdní řád) bez zjišťování cen a bez travel hacků – rychlejší")
     parser.add_argument("--trace", action="store_true",
                         help="vypisovat úvahy: kde se zkouší lomy jízdenek, u kterých dopravců, co vyšlo")
     return parser
@@ -114,8 +116,9 @@ def parse_when(date_text: str | None, time_text: str | None) -> dt.datetime:
 
 
 def build_filters(args: argparse.Namespace) -> list[Any]:
+    connections_only = bool(getattr(args, "connections_only", False))
     spec: list[Any] = [("departure_window", {"hours": args.window})]
-    if args.max_price is not None:
+    if args.max_price is not None and not connections_only:
         spec.append(("max_price", {"limit": args.max_price}))
     if args.max_transfers is not None:
         spec.append(("max_transfers", {"limit": args.max_transfers}))
@@ -125,15 +128,15 @@ def build_filters(args: argparse.Namespace) -> list[Any]:
         spec.append(("only_modes", {"modes": ["train"]}))
     spec.append("drop_sold_out")
     spec.append("deduplicate")
-    if not args.no_backfill:
+    if not args.no_backfill and not connections_only:
         # Musí být až za deduplikací – ta spáruje stejné spoje od více
         # dopravců a backfill pak doplní, co po ní zbylo bez ceny.
         spec.append("price_backfill")
     spec.append("same_trip")
     spec.append("regional_only")             # řídí se SearchQuery.regional_only
-    if args.only_priced:
+    if args.only_priced and not connections_only:
         spec.append("require_price")
-    if args.pareto:
+    if args.pareto and not connections_only:
         spec.append("pareto")
     spec.append(("limit", {"count": args.limit}))
     return spec
@@ -174,6 +177,7 @@ def print_listing() -> None:
 
 
 def render(result: SearchResult, as_json: bool) -> None:
+    connections_only = result.query.connections_only
     if as_json:
         import json
 
@@ -185,7 +189,7 @@ def render(result: SearchResult, as_json: bool) -> None:
                 "duration_minutes": int(j.duration.total_seconds() // 60),
                 "transfers": j.transfers,
                 "price_czk": float(j.price) if j.price is not None else None,
-                "price_label": j.price_label,
+                "price_label": None if connections_only else j.price_label,
                 "legs": [
                     {"from": leg.origin, "to": leg.destination, "line": leg.line,
                      "mode": leg.mode.value,
@@ -203,6 +207,21 @@ def render(result: SearchResult, as_json: bool) -> None:
 
     if not result.journeys:
         print("Nenašel jsem žádné spojení.")
+    elif connections_only:
+        header = f"{'ODJEZD':<7} {'PŘÍJEZD':<8} {'DOBA':<7} {'PŘ.':<4}  DOPRAVCE / SPOJ"
+        print(header)
+        print("─" * len(header))
+        for journey in result.journeys:
+            hours, minutes = divmod(int(journey.duration.total_seconds() // 60), 60)
+            lines = " ➔ ".join(leg.line for leg in journey.legs if leg.line)
+            print(
+                f"{journey.departure:%H:%M}   {journey.arrival:%H:%M}    "
+                f"{hours}h{minutes:02d}m  {journey.transfers:<4}  {journey.provider}"
+            )
+            if lines:
+                print(f"{'':>29}  {lines}")
+            for note in journey.notes:
+                print(f"{'':>29}  {note}")
     else:
         header = f"{'ODJEZD':<7} {'PŘÍJEZD':<8} {'DOBA':<7} {'PŘ.':<4} {'CENA':>10}  DOPRAVCE / SPOJ"
         print(header)
@@ -221,7 +240,14 @@ def render(result: SearchResult, as_json: bool) -> None:
             for note in journey.notes:
                 print(f"{'':>34}  {note}")
 
-    _print_price_summary(result)
+    if connections_only:
+        if result.journeys and result.fastest is not None:
+            f = result.fastest
+            hours, minutes = divmod(int(f.duration.total_seconds() // 60), 60)
+            print(f"\nNalezeno {len(result.journeys)} spojů (režim bez cen). "
+                  f"Nejrychlejší: {f.departure:%H:%M}–{f.arrival:%H:%M} ({hours}h{minutes:02d}m, {f.provider})")
+    else:
+        _print_price_summary(result)
 
     noted = [r for r in result.provider_results if r.notes and not r.error]
     if noted:
@@ -348,6 +374,7 @@ def render_calendar(days: Sequence[Any], query: SearchQuery, as_json: bool) -> N
 
 
 async def run(args: argparse.Namespace) -> int:
+    connections_only = bool(getattr(args, "connections_only", False))
     query = SearchQuery(
         origin=args.origin,
         destination=args.destination,
@@ -356,8 +383,9 @@ async def run(args: argparse.Namespace) -> int:
         window=dt.timedelta(hours=args.window),
         max_results=args.limit,
         modes=frozenset({Mode.TRAIN}) if args.trains else None,
-        round_trip=args.zpet,
+        round_trip=None if connections_only else args.zpet,
         regional_only=args.regional,
+        connections_only=connections_only,
     )
 
     if getattr(args, "flex", None) is not None:
@@ -367,10 +395,11 @@ async def run(args: argparse.Namespace) -> int:
         render_calendar(days, query, args.json)
         return 0 if any(d.min_price is not None for d in days) else 1
 
+    hacks = [] if connections_only else [h for h in (args.hacks or []) if h]
     engine = SearchEngine.build(
         args.providers,
         filter_spec=build_filters(args),
-        hack_names=[h for h in (args.hacks or []) if h],
+        hack_names=hacks,
     )
     if not engine.providers:
         print("Nebyl vybrán žádný platný dopravce.", file=sys.stderr)
@@ -378,7 +407,7 @@ async def run(args: argparse.Namespace) -> int:
 
     try:
         result = await engine.search(query, sort_by=args.sort,
-                                     enable_hacks=bool(args.hacks))
+                                     enable_hacks=bool(hacks))
     finally:
         await engine.aclose()
 

@@ -224,7 +224,16 @@ class Provider(abc.ABC):
 
         mark_walks(journeys)
         local_times(journeys)
-        self._price_group(journeys, query, notes)
+        if query.connections_only:
+            for journey in journeys:
+                journey.fares = []
+                journey.fare_status = FareStatus.UNKNOWN
+                if isinstance(journey.raw, dict):
+                    journey.raw.pop("partial", None)
+                    journey.raw.pop("plans", None)
+                    journey.raw.pop("known_czk", None)
+        else:
+            self._price_group(journeys, query, notes)
         journeys = [j for j in journeys if _is_sane(j)]
         kept = [j for j in journeys if self.exact_places or _right_place(j, query)]
         if len(kept) < len(journeys):

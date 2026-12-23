@@ -209,10 +209,14 @@ class IdsIdosProvider(HttpProvider):
             self.note(f"IDOS neodpověděl ({exc.message}) – spoje z Transitous (data CIS JŘ).")
             connections = await transitous.search(self.client, self.cache, self.name, query.origin,
                                                   query.destination, query.departure, query.window_end)
-        # cena = detail každého spoje (zóny, linka) – jen první spoje jako u ostatních
         until = scope_end(query, [c.departure for c in connections])
-        connections = sorted((c for c in connections if c.departure <= until),
-                             key=lambda c: (c.departure, c.arrival))[:PRICE_SCOPE_COUNT]
+        ordered = sorted((c for c in connections if c.departure <= until),
+                         key=lambda c: (c.departure, c.arrival))
+        if query.connections_only:
+            limit = max(12, min(query.max_results, 30))
+            return [self._unpriced(conn) for conn in ordered[:limit]]
+        # cena = detail každého spoje (zóny, linka) – jen první spoje jako u ostatních
+        connections = ordered[:PRICE_SCOPE_COUNT]
         journeys = []
         for conn in connections:
             try:
@@ -224,9 +228,51 @@ class IdsIdosProvider(HttpProvider):
                 journeys.append(journey)
         return journeys
 
+    def _unpriced(self, conn: idos.IdosConnection) -> Journey:
+        """Rychlý převod spojení z IDOS / Transitous bez stahování detailů a cen."""
+        legs: list[Leg] = []
+        for leg in conn.legs:
+            stops: list[Stop] = []
+            if leg.inline_stops:
+                last = len(leg.inline_stops) - 1
+                prev = leg.departure
+                for i, (name, arr, dep) in enumerate(leg.inline_stops):
+                    if i == 0:
+                        stops.append(Stop(name=idos.display_name(name), departure=leg.departure))
+                    elif i == last:
+                        stops.append(Stop(name=idos.display_name(name), arrival=leg.arrival))
+                    else:
+                        arrival = idos._at(leg.departure.date(), arr, prev)
+                        departure = idos._at(leg.departure.date(), dep, arrival or prev)
+                        prev = departure or arrival or prev
+                        stops.append(Stop(name=idos.display_name(name), arrival=arrival, departure=departure))
+            kind_low = leg.kind.lower()
+            mode = (Mode.METRO if "metro" in kind_low else
+                    Mode.TRAM if leg.is_city else
+                    Mode.FERRY if "přívoz" in kind_low or "loď" in kind_low else
+                    Mode.BUS if leg.is_bus else Mode.TRAIN)
+            legs.append(Leg(
+                origin=idos.display_name(leg.origin),
+                destination=idos.display_name(leg.destination),
+                departure=leg.departure,
+                arrival=leg.arrival,
+                mode=mode,
+                carrier=leg.carrier,
+                line=leg.train_label,
+                stops=stops,
+            ))
+        return Journey(
+            provider=self.name,
+            legs=with_walks(legs, conn),
+            fare_status=FareStatus.UNKNOWN,
+            deep_link=conn.share_url or idos.results_url(),
+        )
+
     async def _idos(self, query: SearchQuery) -> list[idos.IdosConnection]:
         connections: list[idos.IdosConnection] = []
         when = query.departure
+        target_count = max(12, min(query.max_results, 30)) if query.connections_only else PRICE_SCOPE_COUNT
+        max_pages = 4 if query.connections_only else PAGES
         from .. import city
 
         if city.trip(query.origin, query.destination) is not None:
@@ -239,8 +285,8 @@ class IdsIdosProvider(HttpProvider):
                 self._idos_name(query.origin), self._idos_name(query.destination)
             )
         (origin, fc), (destination, tc) = _split_code(origin), _split_code(destination)
-        for _ in range(PAGES):
-            if len(connections) >= PRICE_SCOPE_COUNT:
+        for _ in range(max_pages):
+            if len(connections) >= target_count:
                 break
             page = await self.client.get_text(idos.results_url(_combination(query)),
                                               params=idos.params(origin, destination, when, (fc, tc)),

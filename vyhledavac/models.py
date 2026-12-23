@@ -426,6 +426,9 @@ class SearchQuery:
     #: Deutschlandticket, Einfach-Raus-Ticket a zemské jízdenky) – žádné
     #: ICE/IC/EC/RJ/NJ. Jinde se spoje neomezují.
     regional_only: bool = False
+    #: Pouze spojení (jízdní řád) bez zjišťování cen a bez travel hacků –
+    #: ptá se jen rychlých zdrojů jízdních řádů a výrazně šetří čas.
+    connections_only: bool = False
 
     @property
     def trains_only(self) -> bool:

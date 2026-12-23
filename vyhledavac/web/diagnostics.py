@@ -103,6 +103,7 @@ def report(session: Any, version: dict[str, Any], ui: str = "", log_file: str = 
             + (f", předplatné {dict(p.passes)}" if p.passes else "") for p in q.passengers),
         f"Jen vlaky: {'ano' if q.trains_only else 'ne'}",
         f"Zpáteční: {q.round_trip or 'ne'}",
+        f"Pouze spojení (bez cen): {'ano' if q.connections_only else 'ne'}",
         f"Dopravci: {', '.join(session.providers)}",
         f"Hacky: {', '.join(session.hacks) or '–'}",
         f"Stav: {'hotovo' if done else 'ještě běží'}",

@@ -209,6 +209,9 @@ class App(tk.Tk):
         self.var_regional = tk.BooleanVar(value=False)
         tk.Checkbutton(opts, text="Jen regionální vlaky (DE, AT)", variable=self.var_regional, bg=CARD,
                        activebackground=CARD, font=("Segoe UI", 9)).pack(anchor=tk.W)
+        self.var_connections_only = tk.BooleanVar(value=False)
+        tk.Checkbutton(opts, text="Pouze spojení (bez cen)", variable=self.var_connections_only, bg=CARD,
+                       activebackground=CARD, font=("Segoe UI", 9)).pack(anchor=tk.W)
 
         self.btn_search = tk.Button(
             inner, text="Hledat", command=self.start_search, bg=ACCENT, fg="white",
@@ -385,7 +388,8 @@ class App(tk.Tk):
                       if on)
         return SearchQuery(origin=origin, destination=destination, departure=when,
                            passengers=(Passenger(age=age, cards=cards),),
-                           regional_only=self.var_regional.get())
+                           regional_only=self.var_regional.get(),
+                           connections_only=self.var_connections_only.get())
 
     def start_search(self) -> None:
         if self.searching:
@@ -405,7 +409,7 @@ class App(tk.Tk):
         self.tree.delete(*self.tree.get_children())
         self._clear_problems()
         lead = query.lead
-        if lead.has(DiscountCard.ISIC) and lead.age >= 26:
+        if not query.connections_only and lead.has(DiscountCard.ISIC) and lead.age >= 26:
             self._add_problem("ISIC", "studentská sleva platí jen do 26 let – hledám "
                               "ceny pro dospělého. Jste-li mladší, opravte věk.",
                               blocked=False, soft=True)
@@ -420,7 +424,7 @@ class App(tk.Tk):
         self.btn_search.config(state=tk.DISABLED, text="Hledám…")
         self.btn_cancel.config(state=tk.NORMAL)
 
-        hacks = [n for n, v in self.var_hacks.items() if v.get()]
+        hacks = [] if query.connections_only else [n for n, v in self.var_hacks.items() if v.get()]
         self.runner.submit(self._run(query, providers, hacks, self._generation))
 
     def cancel_search(self) -> None:
@@ -594,6 +598,16 @@ class App(tk.Tk):
     def _render_summary(self, result: SearchResult) -> None:
         if not result.journeys:
             self.summary.config(text="")
+            return
+
+        if result.query.connections_only:
+            fastest = result.fastest
+            text = f"Režim pouze spojení (bez cen) · {len(result.journeys)} spojů"
+            if fastest is not None:
+                hours, minutes = divmod(int(fastest.duration.total_seconds() // 60), 60)
+                text += (f"   ·   ⚡ nejrychlejší: {fastest.departure:%H:%M}–{fastest.arrival:%H:%M} "
+                         f"({hours}h{minutes:02d}, {fastest.provider})")
+            self.summary.config(text=text)
             return
 
         def describe(tag: str, journey: Journey) -> str:

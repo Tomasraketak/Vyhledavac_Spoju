@@ -103,6 +103,8 @@ def _pipelines() -> tuple[FilterPipeline, FilterPipeline]:
 def _skip_detail(reason: str | None) -> str:
     """Krátký popisek přeskočeného dopravce pro čip v panelu zdrojů."""
     text = (reason or "").lower()
+    if "pouze spojení" in text or "jízdní řády" in text:
+        return "bez cen"
     if "mhd" in text or "městě" in text:
         return "jen MHD"
     if "po česku" in text and "zahraničí" not in text:
@@ -123,7 +125,7 @@ class SearchSession:
         self.id = uuid.uuid4().hex[:12]
         self.query = query
         self.providers = providers
-        self.hacks = hacks
+        self.hacks = [] if query.connections_only else hacks
         self.cond = threading.Condition()
         self.version = 0
         self.snapshot = "{}"
@@ -137,27 +139,28 @@ class SearchSession:
         self.problems: list[dict[str, Any]] = []
         #: úvahy hacků (``vyhledavac.trace``) – kde se zkoušely lomy, u koho, co vyšlo
         self.trace: list[str] = []
-        if any(p.has(DiscountCard.ISIC) and p.age >= 26 for p in query.passengers):
-            self._problem("ISIC", "studentská sleva platí jen do 26 let – hledám ceny pro "
-                                  "dospělého. Jste-li mladší, opravte věk.", "soft")
-        if len(query.passengers) > 1:
-            classes = dict(PROVIDERS.items())
-            single = sorted(name for name in providers if name in classes
-                            and classes[name].provides_prices
-                            and not classes[name].multi_passenger)
-            if single:
-                self._problem(", ".join(single),
-                              "umí cenu jen pro jednoho cestujícího – za skupinu ji dopočítávám "
-                              "(děti odhadem); u ZSSK se smíšenou skupinou cenu neukazuji.", "soft")
+        if not query.connections_only:
+            if any(p.has(DiscountCard.ISIC) and p.age >= 26 for p in query.passengers):
+                self._problem("ISIC", "studentská sleva platí jen do 26 let – hledám ceny pro "
+                                      "dospělého. Jste-li mladší, opravte věk.", "soft")
+            if len(query.passengers) > 1:
+                classes = dict(PROVIDERS.items())
+                single = sorted(name for name in providers if name in classes
+                                and classes[name].provides_prices
+                                and not classes[name].multi_passenger)
+                if single:
+                    self._problem(", ".join(single),
+                                  "umí cenu jen pro jednoho cestujícího – za skupinu ji dopočítávám "
+                                  "(děti odhadem); u ZSSK se smíšenou skupinou cenu neukazuji.", "soft")
+            if "ids_ticket" in self.hacks and "ČD" not in providers:
+                self._problem("Jízdenky IDS", "hack porovnává jízdenky IDS na vlaky s cenou Českých drah – "
+                                              "bez zdroje ČD je ukáže jen u spojů z IDOS (zdroj IDS).", "soft")
+            if any(p.has(DiscountCard.SK_FREE) for p in query.passengers) and "ZSSK" not in providers:
+                self._problem("ZSSK", "bezplatnou přepravu na Slovensku uplatní jen ZSSK, která "
+                                      "není zapnutá – ceny ostatních dopravců jsou bez ní.", "soft")
         for name in unknown or ():
             self._problem(name, "tento server dopravce nezná – nejspíš běží starší verze "
                                 "programu. Zavřete všechna okna aplikace a spusťte ji znovu.", "error")
-        if "ids_ticket" in hacks and "ČD" not in providers:
-            self._problem("Jízdenky IDS", "hack porovnává jízdenky IDS na vlaky s cenou Českých drah – "
-                                          "bez zdroje ČD je ukáže jen u spojů z IDOS (zdroj IDS).", "soft")
-        if any(p.has(DiscountCard.SK_FREE) for p in query.passengers) and "ZSSK" not in providers:
-            self._problem("ZSSK", "bezplatnou přepravu na Slovensku uplatní jen ZSSK, která "
-                                  "není zapnutá – ceny ostatních dopravců jsou bez ní.", "soft")
         for module, error in LOAD_ERRORS.items():
             self._problem(module.rsplit(".", 1)[-1],
                           f"modul se nenačetl, v nabídce proto chybí ({error})", "soft")
@@ -278,7 +281,8 @@ class SearchSession:
                 "query": {"from": query.origin, "to": query.destination,
                           "departure": query.departure.isoformat(timespec="minutes"),
                           "roundTrip": query.round_trip,
-                          "trainsOnly": query.trains_only},
+                          "trainsOnly": query.trains_only,
+                          "connectionsOnly": query.connections_only},
                 "providers": [self.status[name] for name in self.providers],
                 "problems": list(self.problems),
                 "journeys": items,
@@ -415,7 +419,7 @@ class WebApp:
                  f", NEZNÁMÍ dopravci {', '.join(unknown)}" if unknown else "")
         if not providers:
             raise ValueError("Vyberte alespoň jeden zdroj dat.")
-        hacks = [h for h in body.get("hacks") or [] if h in HACKS.names()]
+        hacks = [] if query.connections_only else [h for h in body.get("hacks") or [] if h in HACKS.names()]
 
         # Aplikace má jednoho uživatele: nové hledání ruší to předchozí,
         # ať zbytečně neběží prohlížeče na pozadí.
@@ -537,10 +541,12 @@ def parse_query(body: dict[str, Any]) -> SearchQuery:
     passengers = tuple(_passenger(item if isinstance(item, dict) else {}) for item in raw)
     back = str(body.get("roundTrip") or "")
     modes = frozenset({Mode.TRAIN}) if body.get("trainsOnly") else None
+    connections_only = bool(body.get("connectionsOnly"))
     return SearchQuery(origin=origin, destination=destination, departure=when,
                        passengers=passengers, modes=modes,
-                       round_trip=back if back in ("day", "24h") else None,
-                       regional_only=bool(body.get("regional")))
+                       round_trip=None if connections_only else (back if back in ("day", "24h") else None),
+                       regional_only=bool(body.get("regional")),
+                       connections_only=connections_only)
 
 
 MAX_PASSENGERS = 9
@@ -630,6 +636,10 @@ class Handler(BaseHTTPRequestHandler):
         path = self.path.split("?", 1)[0]
         if path == "/api/meta":
             return self._json(self.app.meta())
+        if path == "/api/mcp-config":
+            from .. import mcp
+
+            return self._json(mcp.build_client_configs())
         if path == "/api/ping":
             return self._json({"ok": True, "version": version.fingerprint()})
         if path == "/api/stations":

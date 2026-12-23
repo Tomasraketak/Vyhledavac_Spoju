@@ -100,7 +100,7 @@ class ObbProvider(HttpProvider):
 
     async def search(self, query: SearchQuery) -> list[Journey]:
         prices_task = None
-        if self.options.get("prices", True):
+        if self.options.get("prices", True) and not query.connections_only:
             prices_task = asyncio.create_task(self._shop_offers(query))
         try:
             journeys = await self._timetable(query)

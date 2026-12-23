@@ -40,6 +40,9 @@ PartialCallback = Callable[[ProviderResult], None]
 
 #: Zdroje, kterých se engine ptá u cesty po jednom městě (MHD).
 CITY_SOURCES = {"IDS", "MHD", "Transitous"}
+#: Rychlé zdroje jízdních řádů – v režimu ``connections_only`` (bez cen)
+#: stačí tyhle; e-shopy prodejců a prohlížečové scrapery se přeskočí.
+TIMETABLE_SOURCES = {"IDS", "Plánovač", "Transitous", "MHD", "ÖBB", "TCDD"}
 #: Celé hledání (dopravci + hacky) by mělo skončit do tolika sekund…
 SEARCH_BUDGET = 175.0
 #: … u dlouhé cesty přes několik zemí (Třeboň → Londýn, Oslo) víc: jízdenky se
@@ -139,7 +142,8 @@ class SearchEngine:
         enable_hacks: bool = True,
     ) -> SearchResult:
         started = time.monotonic()
-        await self.converter.load()
+        if not query.connections_only:
+            await self.converter.load()
 
         result = SearchResult(query=query)
         from . import city
@@ -157,6 +161,18 @@ class SearchEngine:
             skipped_reasons = {name: reason for name in self._skipped}
             for name, why in self._route_skips(query).items():
                 skipped_reasons.setdefault(name, why)
+        if query.connections_only:
+            # Pokud má výběr alespoň jeden rychlý zdroj jízdních řádů (IDOS,
+            # Plánovač, Transitous, ÖBB HAFAS…), přeskočíme e-shopy prodejců –
+            # hledání pak trvá sekundy místo minut. Když uživatel zvolil jen
+            # konkrétního dopravce mimo jízdní řády, necháme ho doběhnout (bez cen).
+            candidates = [p for p in self.providers if p.name not in skipped_reasons]
+            if any(p.name in TIMETABLE_SOURCES for p in candidates):
+                tt_reason = "režim pouze spojení (bez cen) – stačí jízdní řády"
+                for p in candidates:
+                    if p.name not in TIMETABLE_SOURCES:
+                        skipped_reasons[p.name] = tt_reason
+                        self._skipped.add(p.name)
         for name in sorted(skipped_reasons):
             skipped = ProviderResult(provider=name, skipped=True, error=skipped_reasons[name])
             if on_partial is not None:
@@ -174,7 +190,7 @@ class SearchEngine:
         trace(f"⏱ dopravci: {time.monotonic() - started:.0f} s (nejdéle "
               + ", ".join(f"{r.provider} {r.elapsed:.0f} s" for r in slowest) + ")")
 
-        if enable_hacks and self.hacks and city_trip is None:
+        if enable_hacks and self.hacks and city_trip is None and not query.connections_only:
             base = [j for r in direct for j in r.journeys]
             deadline = max(started + search_budget(query) - HACK_GRACE, time.monotonic() + HACK_MIN_TIME)
             hacked = await self._run_hacks(query, base, deadline)
@@ -184,11 +200,12 @@ class SearchEngine:
 
         # Řadíme *před* filtry: jinak by filtr ``limit`` uřízl náhodnou
         # pětici a teprve ji seřadil – "5 nejlevnějších" by nebylo nejlevnějších.
-        result.journeys = sort_journeys(result.journeys, by=sort_by)
+        effective_sort = "departure" if query.connections_only and sort_by == "price" else sort_by
+        result.journeys = sort_journeys(result.journeys, by=effective_sort)
         result.journeys = self.pipeline.apply(result.journeys, query)
         # Deduplikace pracuje přes slovník a pořadí nezachovává, proto znovu.
-        result.journeys = sort_journeys(result.journeys, by=sort_by)
-        if query.round_trip:
+        result.journeys = sort_journeys(result.journeys, by=effective_sort)
+        if query.round_trip and not query.connections_only:
             from . import round_trip
 
             round_trip.annotate(result.journeys, query)
