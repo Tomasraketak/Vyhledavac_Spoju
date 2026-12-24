@@ -27,6 +27,8 @@ TTL = 5 * 60.0
 MAX_ENTRIES = 400
 #: Od jakého stáří na něj upozornit (o pár vteřin starý výsledek je čerstvý).
 MENTION_AFTER = 45.0
+#: Začátek poznámky u odpovědi z paměti.
+MEMORY_NOTE = "výsledek z paměti programu"
 
 
 def query_key(provider: str, query: SearchQuery) -> Hashable:
@@ -70,7 +72,7 @@ class JourneyMemory:
         result.elapsed = 0.0
         result.cached = True
         if age >= MENTION_AFTER:
-            result.notes.append(f"výsledek z paměti programu (před {max(1, round(age / 60))} min)")
+            result.notes.append(f"{MEMORY_NOTE} (před {max(1, round(age / 60))} min)")
         return result
 
     def put(self, key: Hashable, result: ProviderResult) -> None:

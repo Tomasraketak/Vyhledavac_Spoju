@@ -418,6 +418,8 @@ def _cheaper(a: Journey, b: Journey) -> tuple[Journey, Journey]:
         return (b, a) if pb is not None else (a, b)
     if pb is None:
         return a, b
+    if pa == pb and a.provider == "IDS" and b.provider != "IDS":
+        return b, a               # stejná cena: radši přímo u dopravce než přes IDOS
     return (a, b) if pa <= pb else (b, a)
 
 

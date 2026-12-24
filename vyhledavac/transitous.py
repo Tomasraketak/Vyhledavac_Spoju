@@ -32,6 +32,7 @@ import datetime as dt
 import logging
 from typing import Any
 
+from .geo import km
 from .idos import IdosConnection, IdosLeg
 from .models import DEFAULT_TZ
 from .normalize import normalize
@@ -92,6 +93,33 @@ def _time(value: Any) -> dt.datetime | None:
         return None
 
 
+#: Česká města, jejichž data MHD vedou nádraží bez jména města („Hlavní nádraží“).
+_CZ_HUBS = {"Praha": (50.083, 14.435), "Brno": (49.191, 16.613), "Ostrava": (49.852, 18.268),
+            "Plzeň": (49.743, 13.388), "Olomouc": (49.593, 17.278), "Liberec": (50.762, 15.046),
+            "Pardubice": (50.032, 15.756), "Hradec Králové": (50.215, 15.810),
+            "Ústí nad Labem": (50.660, 14.045), "České Budějovice": (48.974, 14.488),
+            "Zlín": (49.226, 17.659), "Jihlava": (49.413, 15.600), "Karlovy Vary": (50.236, 12.864)}
+
+
+def stop_name(place: dict[str, Any]) -> str:
+    """Jméno zastávky; holému „Hlavní nádraží“ doplní město podle polohy.
+
+    Bez města by si ho e-shopy domyslely samy: ČD hledala z brněnského hlavního
+    nádraží jako z pražského a cena propadla."""
+    name = str(place.get("name") or "")
+    bare = normalize(name)
+    if bare not in {normalize(n) for n in ("Hlavní nádraží", "Autobusové nádraží", "Nádraží")}:
+        return name
+    try:
+        here = float(place["lat"]), float(place["lon"])
+    except (KeyError, TypeError, ValueError):
+        return name
+    town = min(_CZ_HUBS, key=lambda t: km(here, _CZ_HUBS[t]))
+    if km(here, _CZ_HUBS[town]) > 8:
+        return name
+    return f"{town} hl.n." if bare == normalize("Hlavní nádraží") else f"{town}, {name[0].lower()}{name[1:]}"
+
+
 def to_connections(data: dict[str, Any]) -> list[IdosConnection]:
     """Itineráře z ``plan`` → spojení jako z IDOS (bez pěších úseků, bez duplicit)."""
     out: list[IdosConnection] = []
@@ -108,11 +136,11 @@ def to_connections(data: dict[str, Any]) -> list[IdosConnection]:
                 legs = []
                 break
             kind = kind_of(raw)
-            stops = [(str(s.get("name") or ""),
+            stops = [(stop_name(s),
                       _hhmm(s.get("arrival") or s.get("scheduledArrival")),
                       _hhmm(s.get("departure") or s.get("scheduledDeparture")))
                      for s in raw.get("intermediateStops") or []]
-            origin, destination = str(raw["from"].get("name") or ""), str(raw["to"].get("name") or "")
+            origin, destination = stop_name(raw["from"]), stop_name(raw["to"])
             leg = IdosLeg(line=line_of(raw, kind), kind=kind, carrier=str(raw.get("agencyName") or ""),
                           origin=origin, destination=destination, departure=dep, arrival=arr)
             leg.inline_stops = [(origin, "", _hhmm(raw.get("startTime"))), *stops,

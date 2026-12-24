@@ -207,7 +207,7 @@ svg.i { flex: none; display: inline-block; vertical-align: -.18em; }
 .thread { inset-block-start: calc(50% - 1.5px); block-size: 3px; background: repeating-linear-gradient(90deg, var(--muted) 0 3px, transparent 3px 7px); }
 .run { inset-block: .15rem; border-radius: 4px; overflow: hidden; display: flex; align-items: center; background: var(--train); color: var(--on-train); }
 .run.bus { background: var(--bus); color: var(--on-bus); } .run.city { background: var(--city); color: var(--on-city); }
-.run b { padding-inline: .4rem; font: 700 1rem/1 var(--plate); white-space: nowrap; }
+.run b { overflow: hidden; text-overflow: ellipsis; padding-inline: .4rem; font: 700 1rem/1 var(--plate); white-space: nowrap; }
 .run { container-type: inline-size; }
 @container (inline-size < 2.6rem) { .run b { visibility: hidden; } }
 .beyond { inset-inline-end: 0; inset-block: 0; display: grid; place-items: center; background: var(--paper); padding-inline: 2px; }

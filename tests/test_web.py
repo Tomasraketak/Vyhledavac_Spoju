@@ -347,3 +347,32 @@ def test_cheaper_combinations_appear_before_all_hacks_finish():
     data = snapshot(s)
     assert [j["price"] for j in data["journeys"]] == [500.0, 300.0]
     assert data["hacks"] == {"done": 1, "total": 2} and not data["done"]
+
+
+def test_answer_from_memory_is_not_a_problem():
+    from vyhledavac.memory import MEMORY_NOTE
+
+    s = session()
+    s.on_partial(ProviderResult(provider="RegioJet", journeys=[make_journey(provider="RegioJet", price=240)],
+                                cached=True, notes=[f"{MEMORY_NOTE} (před 2 min)"]))
+    data = snapshot(s)
+    status = next(p for p in data["providers"] if p["name"] == "RegioJet")
+    assert "z paměti" in status["detail"] and "výhradou" not in status["detail"]
+    assert data["problems"] == []
+
+
+def test_same_price_prefers_the_carrier_over_idos():
+    from vyhledavac.filters.builtin import Deduplicate
+
+    idos = make_journey(provider="IDS", dep=at(9), arr=at(11), price=619)
+    direct = make_journey(provider="RegioJet", dep=at(9), arr=at(11), price=619)
+    for pair in ([idos, direct], [direct, idos]):
+        assert [j.provider for j in Deduplicate().apply(pair, query())] == ["RegioJet"]
+
+
+def test_bare_main_station_gets_its_city():
+    from vyhledavac.transitous import stop_name
+
+    assert stop_name({"name": "Hlavní nádraží", "lat": 49.19035, "lon": 16.612343}) == "Brno hl.n."
+    assert stop_name({"name": "Hlavní nádraží"}) == "Hlavní nádraží"
+    assert stop_name({"name": "Břeclav, autobusové nádraží", "lat": 48.75, "lon": 16.89}).startswith("Břeclav")

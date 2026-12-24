@@ -540,7 +540,7 @@
   // Spoje se stejným odjezdem: nechat jen ty, které za něco stojí.
   //  - přijede později a není levnější -> pryč (levnější pozdější zůstane),
   //  - stejný příjezd i cena -> zůstane ten s méně přestupy,
-  //  - pořád shoda -> náhodně jeden (náhoda je pevná po dobu načtené stránky,
+  //  - pořád shoda -> přímý prodej u dopravce před e-shopem IDOS, jinak náhodně jeden (náhoda je pevná po dobu načtené stránky,
   //    ať výběr při každém překreslení neposkakuje).
   // Neznámou cenu nelze porovnat, takový spoj se kvůli ceně neskrývá.
   const TIE_SALT = Math.random().toString(36).slice(2);
@@ -559,6 +559,8 @@
     if (known && b.price !== a.price) return b.price < a.price;
     if (!known && (a.price != null || b.price != null)) return false;
     if (b.realTransfers !== a.realTransfers) return b.realTransfers < a.realTransfers;
+    // stejná jízdenka za stejnou cenu: radši přímo u dopravce než přes IDOS
+    if ((a.provider === 'IDS') !== (b.provider === 'IDS')) return a.provider === 'IDS';
     return tieRank(b.id) < tieRank(a.id);
   }
 
@@ -848,7 +850,7 @@
     const parts = [`<i class="thread" style="${pos(j.depM, j.arrM)}"></i>`];
     j.vehicles.forEach(v => {
       const style = pos(minutes(v.dep), minutes(v.arr));
-      if (style) parts.push(`<i class="run ${modeOf(v).group}" style="${style}"><b>${esc(legLabel(v))}</b></i>`);
+      if (style) parts.push(`<i class="run ${modeOf(v).group}" style="${style}"><b>${esc(shortLine(v))}</b></i>`);
     });
     if (sc.at(j.arrM) > 100.5) parts.push(`<i class="beyond">${icon('arrow-right', 14)}</i>`);
     return `<div class="track-row" aria-hidden="true" style="--step:${(sc.step / (sc.t1 - sc.t0) * 100).toFixed(3)}%">${parts.join('')}</div>`;
@@ -857,8 +859,14 @@
   // ---- řádek spoje -----------------------------------------------------------------
   function legLabel(leg) { return (leg.line || modeOf(leg).name).replace(/^0+(?=\d)/, ''); }
 
+  // Do pruhu na ose jen druh a číslo: „RJ 1031 RegioJet“ -> „RJ 1031“
+  function shortLine(leg) { const label = legLabel(leg), m = /^\S{1,4} \d+/.exec(label); return m ? m[0] : label; }
+
   // „Brno, ÚAN Zvonařka (stan. 5)“ -> „Brno, ÚAN Zvonařka“
   function shortStation(name) { return String(name || '').replace(/\s*\([^)]*\)\s*$/, ''); }
+
+  // Zdroj „IDS“ prodává přes e-shop IDOS nebo podle tarifu kraje – v nabídce píšeme IDOS.
+  function sellerName(j) { return j.provider === 'IDS' ? 'IDOS' : j.provider; }
 
   function badge(leg) {
     const m = modeOf(leg);
@@ -930,7 +938,7 @@
         <div class="jr-line">${track(j, sc)}${routeStrip(j)}${tags.length ? `<div class="tags">${tags.join('')}</div>` : ''}</div>
         <div class="jr-price"><div class="amount ${j.price == null ? 'unknown' : ''} ${picks.cheapest === j.id ? 'best' : ''}">${amount}</div>
           ${j.roundTrip ? `<div class="rt">tam i zpět <strong>${money(j.roundTrip.price)}</strong></div>` : ''}
-          <div class="seller">${esc(j.provider)}${orig ? ` <span>(${orig})</span>` : ''}</div>
+          <div class="seller">${esc(sellerName(j))}${orig ? ` <span>(${orig})</span>` : ''}</div>
           ${j.link ? `<a class="buy" href="${esc(j.link)}" target="_blank" rel="noopener">${j.price != null ? 'Koupit' : 'Otevřít web'}</a>` : ''}</div>
       </div>${isOpen ? journeyDetail(j) : ''}`;
   }
@@ -1017,7 +1025,7 @@
       <aside class="ticket"><dl>${rows.map(([k, v]) => `<div><dt>${k}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl>
         ${notes}${segments}${faresHtml}
         ${!connOnly && j.price == null && j.fareStatus === 'unknown' ? '<p class="note">Cenu tento zdroj neuvádí. Ověřte ji u dopravce.</p>' : ''}
-        <div class="ticket-tools">${j.link ? `<a class="btn main" href="${esc(j.link)}" target="_blank" rel="noopener">${j.price != null ? 'Koupit' : 'Otevřít'} u ${esc(j.provider)}</a>` : ''}
+        <div class="ticket-tools">${j.link ? `<a class="btn main" href="${esc(j.link)}" target="_blank" rel="noopener">${j.price != null ? 'Koupit' : 'Otevřít'} u ${esc(sellerName(j))}</a>` : ''}
           <button class="btn" type="button" data-act="copy-itin" data-key="${esc(j.id)}">${icon('copy', 15)}Kopírovat</button>
           <button class="btn" type="button" data-act="export-ics" data-key="${esc(j.id)}">${icon('calendar-plus', 15)}Do kalendáře</button></div>
       </aside></div>`;

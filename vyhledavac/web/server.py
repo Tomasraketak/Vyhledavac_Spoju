@@ -40,7 +40,7 @@ from .. import calendar_scan, stations
 from ..browser import playwright_available
 from ..engine import SearchEngine, drop_priced_duplicates
 from ..hacks.ids_ticket import PASS_EXAMPLES, SYSTEMS as IDS_SYSTEMS
-from ..memory import SHARED
+from ..memory import MEMORY_NOTE, SHARED
 from ..trace import collect as collect_trace
 from ..filters.base import FilterPipeline
 from ..models import (
@@ -195,6 +195,8 @@ class SearchSession:
             if self.done:
                 return
             name = result.provider
+            # odpověď z paměti není potíž – ukazuje se u dopravce jako „z paměti“
+            notes = [n for n in result.notes if not n.startswith(MEMORY_NOTE)]
             entry: dict[str, Any] = {"name": name, "elapsed": round(result.elapsed, 1), "cached": result.cached}
             if result.skipped:
                 entry.update(status="empty", detail=_skip_detail(result.error))
@@ -212,13 +214,13 @@ class SearchSession:
             else:
                 self.live[name] = list(result.journeys)
                 if result.journeys:
-                    extra = " · s výhradou" if result.notes else ""
+                    extra = " · s výhradou" if notes else ""
                     entry.update(status="ok", count=len(result.journeys),
                                  detail=f"{len(result.journeys)} spojů · "
                                         + ("z paměti" if result.cached else f"{result.elapsed:.0f} s") + extra)
                 else:
                     entry.update(status="empty", detail="nic nenašel")
-                for note in result.notes:
+                for note in notes:
                     self._problem(name, note, "soft")
             self.status[name] = entry
             self.publish()
