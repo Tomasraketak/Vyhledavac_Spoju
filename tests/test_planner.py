@@ -163,3 +163,11 @@ def test_same_train_with_shifted_arrival():
     assert idos_complete._shifted_trip(Journey(provider="Eurostar", legs=[train("Eurostar 9340", 42)]), run)
     assert not idos_complete._shifted_trip(Journey(provider="Eurostar", legs=[train("Eurostar 9352", 42)]), run)
     assert not idos_complete._shifted_trip(Journey(provider="Eurostar", legs=[train("Eurostar 9340", 59)]), run)
+
+
+def test_stop_named_like_a_czech_village_is_kept(monkeypatch):
+    found = trip(("Bus Station", 52.683, -1.826), ("Maidstone East", 51.278, 0.521),
+                 "2027-01-19T08:00:00Z", "2027-01-19T12:00:00Z")
+    provider, _ = planner_with(monkeypatch, lambda *a: [found])
+    result = asyncio.run(provider.run(long_query("Lichfield", "Maidstone")))
+    assert len(result.journeys) == 1 and not result.notes

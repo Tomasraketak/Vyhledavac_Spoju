@@ -140,6 +140,7 @@ class PlannerProvider(HttpProvider):
     hack_legs = False
     min_interval = 0.6
     max_duration = dt.timedelta(days=6)
+    exact_places = True             # hledá podle souřadnic („Bus Station“ v Lichfieldu není obec Buš)
 
     async def places(self, name: str) -> list[str]:
         """Kde v Transitous začít/skončit: u zahraničního města souřadnice středu
