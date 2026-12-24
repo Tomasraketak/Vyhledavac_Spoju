@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import asyncio
 import datetime as dt
 
-from vyhledavac import trace
+from vyhledavac import stations, trace
 from vyhledavac.hacks import idos_complete
-from vyhledavac.models import DEFAULT_TZ, Mode, SearchQuery
+from vyhledavac.models import DEFAULT_TZ, Journey, Leg, Mode, SearchQuery
+from vyhledavac.providers import planner
 from vyhledavac.providers.planner import PlannerProvider
 
 
@@ -66,3 +68,98 @@ def test_trace_collects_nested_lines():
             trace.trace("? A → B")
     trace.trace("mimo sběr")
     assert lines == ["▶ spoj", "  ? A → B"]
+
+
+# ---- cesty napříč Evropou (test 50 náhodných tras, prosinec 2026) ----------------------
+def trip(origin, destination, start, end, short="1"):
+    return {"startTime": start, "endTime": end,
+            "legs": [leg("COACH", origin, destination, start, end, "FlixBus-eu", f"FlixBus {short}")]}
+
+
+BULLE, PERAMA = ("Bulle", 46.6195, 7.0568), ("Pireas Port", 37.942, 23.6462)
+HUB = ("Zagreb Bus Station", 45.805, 15.979)
+
+
+def planner_with(monkeypatch, answer):
+    """Plánovač bez sítě: ``answer(odkud, kam, kdy, daleko)`` → itineráře."""
+    provider, asked = PlannerProvider(), []
+
+    async def places(name):
+        place = stations.place(name)
+        return [f"{place.lat},{place.lon}"]
+
+    async def plan(query, origin, destination, when, *, far=False):
+        asked.append((origin, destination, far))
+        return answer(origin, destination, when, far)
+
+    monkeypatch.setattr(provider, "places", places)
+    monkeypatch.setattr(provider, "plan", plan)
+    return provider, asked
+
+
+def long_query(origin="Bulle", destination="Pérama"):
+    return SearchQuery(origin=origin, destination=destination,
+                       departure=dt.datetime(2027, 1, 19, 8, tzinfo=DEFAULT_TZ))
+
+
+def test_trip_longer_than_two_days_is_kept(monkeypatch):
+    long = trip(BULLE, PERAMA, "2027-01-19T08:00:00Z", "2027-01-22T08:00:00Z")
+    provider, _ = planner_with(monkeypatch, lambda *a: [long])
+    result = asyncio.run(provider.run(long_query()))
+    assert [j.duration for j in result.journeys] == [dt.timedelta(hours=72)]
+
+
+def test_longer_walk_is_tried_before_anything_else(monkeypatch):
+    found = trip(BULLE, PERAMA, "2027-01-19T08:00:00Z", "2027-01-20T08:00:00Z")
+    provider, asked = planner_with(monkeypatch, lambda o, d, when, far: [found] if far else [])
+    result = asyncio.run(provider.run(long_query()))
+    assert len(result.journeys) == 1 and not result.notes
+    assert [far for _, _, far in asked] == [False, True]
+
+
+def test_bigger_town_nearby_replaces_unreachable_place(monkeypatch):
+    piraeus = stations.place("Pireus")
+    found = trip(BULLE, PERAMA, "2027-01-19T08:00:00Z", "2027-01-20T08:00:00Z")
+    provider, _ = planner_with(
+        monkeypatch, lambda o, d, when, far: [found] if d == f"{piraeus.lat},{piraeus.lon}" else [])
+    result = asyncio.run(provider.run(long_query()))
+    assert len(result.journeys) == 1
+    assert "do města Pireus (7 km" in result.notes[0] and "zajistit zvlášť" in result.notes[0]
+
+
+def test_trip_is_joined_over_a_hub(monkeypatch):
+    here, there = (stations.place(n) for n in ("Bulle", "Pérama"))
+    a, b = f"{here.lat},{here.lon}", f"{there.lat},{there.lon}"
+    first = trip(BULLE, HUB, "2027-01-19T08:00:00Z", "2027-01-19T20:00:00Z", "1")
+    soon = trip(HUB, PERAMA, "2027-01-19T20:30:00Z", "2027-01-20T12:00:00Z", "2")      # nestihne se
+    later = trip(HUB, PERAMA, "2027-01-19T22:00:00Z", "2027-01-20T18:00:00Z", "3")
+
+    hubs = {"{},{}".format(*p) for p in planner.HUBS.values()}
+
+    def answer(origin, destination, when, far):
+        if origin == a and destination in hubs:
+            return [first]
+        return [soon, later] if origin in hubs and destination == b else []
+
+    provider, _ = planner_with(monkeypatch, answer)
+    result = asyncio.run(provider.run(long_query()))
+    (journey,) = result.journeys
+    assert [x.line.split()[-1] for x in journey.legs] == ["1", "3"]
+    assert "složená přes uzel" in result.notes[0]
+
+
+def test_nothing_found_says_why(monkeypatch):
+    provider, _ = planner_with(monkeypatch, lambda *a: [])
+    result = asyncio.run(provider.run(long_query()))
+    assert result.journeys == [] and "odjezd z místa Bulle" in result.notes[0]
+
+
+def test_same_train_with_shifted_arrival():
+    def train(line, arrival):
+        return Leg("Rotterdam Centraal", "Paris Nord", dt.datetime(2027, 1, 19, 11, 58, tzinfo=DEFAULT_TZ),
+                   dt.datetime(2027, 1, 19, 14, arrival, tzinfo=DEFAULT_TZ), mode=Mode.TRAIN, line=line)
+
+    run = [train("Eurostar (9340)", 35)]
+    assert idos_complete._shifted_trip(Journey(provider="Eurostar", legs=[train("Eurostar 9340", 42)]), run)
+    assert not idos_complete._shifted_trip(Journey(provider="Eurostar", legs=[train("Eurostar 9352", 42)]), run)
+    assert not idos_complete._shifted_trip(Journey(provider="Eurostar", legs=[train("Eurostar 9340", 59)]), run)

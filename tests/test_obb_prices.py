@@ -299,3 +299,24 @@ async def test_both_down_is_a_real_error(monkeypatch):
 
     result = await p.run(query())
     assert not result.ok
+
+
+def test_shop_searches_never_overlap():
+    """Souběžná hledání shop odmítá nebo zamění – jdou po jednom."""
+    running, most = 0, 0
+
+    async def slow(*args, **kwargs):
+        nonlocal running, most
+        running += 1
+        most = max(most, running)
+        await asyncio.sleep(0.01)
+        running -= 1
+        return []
+
+    async def main():
+        shop = OebbShop("ÖBB", None)
+        shop._search = slow
+        await asyncio.gather(*(shop.search("Wien", "Linz", at(8)) for _ in range(4)))
+
+    asyncio.run(main())
+    assert most == 1

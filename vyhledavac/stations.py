@@ -426,6 +426,21 @@ def provider_name(name: str) -> str:
 NEAR_KM = 60.0
 
 
+def bigger_nearby(town: Place, km: float = 80.0, population: int = 100_000) -> Place | None:
+    """Nejbližší velké město téže země v okolí zahraničního místa (Pérama → Pireus)."""
+    from .geo import km as distance
+
+    db = database()
+    if db is None or not town.code or town.lat is None or town.lon is None:
+        return None
+    here = (town.lat, town.lon)
+    near = [(distance(here, (p.lat, p.lon)), p) for p in db.places
+            if p.code == town.code and p.lat is not None and p.lon is not None
+            and p.score * CITY_DIVISOR >= population and p.name != town.name]
+    near = [item for item in near if item[0] <= km]
+    return min(near, key=lambda item: item[0])[1] if near else None
+
+
 def far_from(name: str, lat: float | None, lon: float | None, km: float = NEAR_KM) -> bool:
     """Leží stanice dopravce (souřadnice) prokazatelně jinde než zadané město?
     „Brašov“ → „Braunau/Inn“ je 1000 km vedle. Neznámé souřadnice = nevíme (False)."""

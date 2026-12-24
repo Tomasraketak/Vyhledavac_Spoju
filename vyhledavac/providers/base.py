@@ -81,6 +81,8 @@ class Provider(abc.ABC):
     #: Místa vybírá přesně (číslo zastávky z našeptávače) – kontrola země podle
     #: jména se neprovádí („Anděl“ v Praze není nizozemské Andel).
     exact_places: ClassVar[bool] = False
+    #: Delší spoj je chyba zpracování (plánovač skládá i cesty přes celou Evropu).
+    max_duration: ClassVar[dt.timedelta] = dt.timedelta(hours=48)
 
     def __init__(
         self,
@@ -130,7 +132,7 @@ class Provider(abc.ABC):
             return
         snapshot = []
         for journey in journeys:
-            if not _is_sane(journey):
+            if not _is_sane(journey, self.max_duration):
                 continue
             clone = copy.copy(journey)
             clone.fares = list(journey.fares)
@@ -234,7 +236,7 @@ class Provider(abc.ABC):
                     journey.raw.pop("known_czk", None)
         else:
             self._price_group(journeys, query, notes)
-        journeys = [j for j in journeys if _is_sane(j)]
+        journeys = [j for j in journeys if _is_sane(j, self.max_duration)]
         kept = [j for j in journeys if self.exact_places or _right_place(j, query)]
         if len(kept) < len(journeys):
             notes.append(f"{len(journeys) - len(kept)} spojů vynecháno – dopravce místo vyložil jinde "
@@ -463,14 +465,14 @@ def _right_place(journey: Journey, query: SearchQuery) -> bool:
 FAR_KM = 100.0
 
 
-def _is_sane(journey: Journey) -> bool:
+def _is_sane(journey: Journey, longest: dt.timedelta = dt.timedelta(hours=48)) -> bool:
     """Zahodí zjevně vadné spoje, aby se nedostaly do řazení."""
     if not journey.legs:
         return False
     if journey.arrival < journey.departure:
         return False
-    # Přes 48 hodin už je chyba parsování, ne spoj.
-    if journey.duration > dt.timedelta(hours=48):
+    # U dopravce je přes 48 hodin chyba parsování; plánovač skládá i delší cesty.
+    if journey.duration > longest:
         return False
     return True
 

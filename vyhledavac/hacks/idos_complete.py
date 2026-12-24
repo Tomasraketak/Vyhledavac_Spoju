@@ -72,6 +72,9 @@ SELLERS = ["Arriva", "Bileto", "RegioJet", "FlixBus", "LeoExpress"]
 BROWSER_SELLERS = ["ČD", "OneTicket"]
 SAME_DEPARTURE = dt.timedelta(minutes=3)
 SAME_ARRIVAL = dt.timedelta(minutes=6)
+#: Vlak téhož čísla i odjezdu smí mít u prodejce příjezd posunutý o tolik (Eurostar
+#: 9340 do Paříže: 14:35 v otevřených datech, 14:42 v e-shopu po změně jízdního řádu).
+SHIFTED_ARRIVAL = dt.timedelta(minutes=20)
 #: Kus delší než tolik úseků se dělí jen po jednotlivých úsecích (šetří dotazy).
 MAX_RUN_LEGS = 4
 #: Hloubka rekurzivního dělení kusu (= nejvýš tolik jízdenek navíc).
@@ -970,6 +973,13 @@ class IdosCompleteHack(TravelHack):
                 return True                  # přijede tam i tehdy jako trasa – přestup podle IDOS
             return await _reachable(o.arrival, o.legs[-1].destination, next_at, deadline, TRANSFER_SAME)
 
+        if catchable:
+            shifted = [o for o in options if o.price is not None and _shifted_trip(o, run) and await connects(o)]
+            if shifted:
+                best = min(shifted, key=lambda o: o.price)
+                trace(f"✓ tentýž vlak, příjezd podle prodejce {best.arrival:%H:%M}: {best.provider} {best.price:.0f} Kč")
+                return _on_route(_shifted_note(best, last), run)
+
         # jiná trasa se stejným odjezdem, která nedojede později (ÖBB přes Attnang
         # místo Selzthalu) – jízdenka je na ni, úseky se vezmou od prodejce;
         # smí přijet i později než trasa (jinam ve městě), pokud ještě stihne
@@ -1542,6 +1552,20 @@ def _same_trip(option: Journey, run: list[Leg]) -> bool:
     """Tentýž spoj jako kus ``run``: odjezd, příjezd i čísla vlaků (Arriva přes
     Budějovice dojede do Plzně ve stejnou minutu jako vlak přes Prahu)."""
     return _same(option, run[0], run[-1]) and ticketplan.same_trains(option.legs, run)
+
+
+def _shifted_trip(option: Journey, run: list[Leg]) -> bool:
+    """Tytéž vlaky (podle čísel) s týmž odjezdem, jen příjezd uvádí prodejce trochu jinak."""
+    rides = [leg for leg in option.legs if leg.mode is not Mode.WALK]
+    ours = [leg for leg in run if leg.mode is not Mode.WALK]
+    return (len(rides) == len(ours) and abs(option.departure - run[0].departure) <= SAME_DEPARTURE
+            and abs(option.arrival - run[-1].arrival) <= SHIFTED_ARRIVAL
+            and all(a.mode is Mode.TRAIN and ticketplan.same_train(a, b) for a, b in zip(rides, ours)))
+
+
+def _shifted_note(option: Journey, last: Leg) -> Journey:
+    return option.with_notes(f"{_seller_name(option)} uvádí příjezd {option.arrival:%H:%M} "
+                             f"(jízdní řád {last.arrival:%H:%M}) – platí čas na jízdence.")
 
 
 def _distinct_trips(todo: list[Journey], journeys: Sequence[Journey]) -> list[Journey]:
