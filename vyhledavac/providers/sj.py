@@ -74,7 +74,7 @@ from ..errors import ProviderError, StationNotFoundError, TransientProviderError
 from ..models import DEFAULT_TZ, FareStatus, Journey, Leg, Mode, SearchQuery, Stop
 from ..normalize import best_match, normalize
 from ..registry import PROVIDERS
-from .base import HttpProvider, PRICE_SCOPE_COUNT, price_scope
+from .base import HttpProvider, PRICE_SCOPE_FAST, price_scope
 
 log = logging.getLogger(__name__)
 
@@ -88,7 +88,7 @@ FALLBACK_KEYS = {"booking": "d6625619def348d38be070027fd24ff6",
 KEY_TTL = 24 * 3600
 STATIONS_TTL = 7 * 24 * 3600
 #: Nejvýš tolik spojů se ptáme na cenu (jeden požadavek na spoj).
-MAX_OFFERS = PRICE_SCOPE_COUNT
+MAX_OFFERS = PRICE_SCOPE_FAST
 MAX_PERSONS = 9
 #: Prefix kódu UIC → země.
 NORDIC = {"SE", "NO", "DK"}

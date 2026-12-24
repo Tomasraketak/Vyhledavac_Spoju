@@ -11,7 +11,7 @@ import httpx
 import pytest
 
 from vyhledavac.cache import MemoryCache
-from vyhledavac.models import DEFAULT_TZ, DiscountCard, FareStatus, Mode, Passenger, SearchQuery
+from vyhledavac.models import DEFAULT_TZ, LEG_RESULTS, DiscountCard, FareStatus, Mode, Passenger, SearchQuery
 from vyhledavac.providers import cd
 
 DATA = json.loads(gzip.decompress((Path(__file__).parent / "data" / "cd_results.json.gz").read_bytes()))
@@ -132,6 +132,32 @@ async def test_unknown_station_and_other_route_are_reported():
     finally:
         del STATIONS["Ostrava"]
     assert "jinou trasu" in result.error
+
+
+@pytest.mark.asyncio
+async def test_session_is_reused_and_leg_queries_price_less():
+    server = FakeCd()
+    starts = []
+    provider = cd.CdProvider(cache=MemoryCache())
+    make = provider.new_client
+
+    def new_client(**kw):
+        client = make(**kw)
+        client._client = httpx.AsyncClient(transport=httpx.MockTransport(server))
+        starts.append(client)
+        return client
+
+    provider.new_client = new_client
+    query = SearchQuery(origin="Praha", destination="Brno",
+                        departure=dt.datetime(2026, 12, 24, 15, 0, tzinfo=DEFAULT_TZ))
+    try:
+        await provider.search(query)
+        server.prices.clear()
+        found = await provider.search(query.leg_query("Praha", "Brno"))
+    finally:
+        await provider.aclose()
+    assert len(starts) == 2                    # našeptávač + jedna relace pro obě hledání
+    assert len(found) == len(server.prices) == LEG_RESULTS
 
 
 def test_passengers_are_grouped_with_their_cards():

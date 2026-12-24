@@ -28,6 +28,7 @@ from typing import Any, Awaitable, Callable, Iterable, Sequence
 from .cache import Cache, get_cache
 from .filters.base import Filter, FilterPipeline
 from .hacks.base import TravelHack
+from .memory import JourneyMemory
 from .models import Journey, ProviderResult, SearchQuery, SearchResult, sort_journeys
 from .money import CurrencyConverter, get_converter
 from .providers.base import Provider, build_providers
@@ -73,6 +74,7 @@ class SearchEngine:
         concurrency: int = 16,
         provider_timeout: float = 90.0,
         skip_browser_in_hacks: bool = True,
+        memory: JourneyMemory | None = None,
     ) -> None:
         load_plugins()
         self.cache = cache or get_cache()
@@ -84,6 +86,8 @@ class SearchEngine:
             self.pipeline = FilterPipeline(filters or [])
         self.hacks = list(hacks)
         self.concurrency = concurrency
+        #: Krátkodobá paměť výsledků (``None`` = vždy se ptát dopravce).
+        self.memory = memory
         self.provider_timeout = provider_timeout
         self.skip_browser_in_hacks = skip_browser_in_hacks
         self._semaphore = asyncio.Semaphore(concurrency)
@@ -302,7 +306,9 @@ class SearchEngine:
             async with self._semaphore:
                 try:
                     asked = query if getattr(provider, "czech_names", False) else local_query(query)
-                    return await asyncio.wait_for(provider.run(asked, progress), timeout=limit)
+                    run = lambda: provider.run(asked, progress)      # noqa: E731
+                    answer = run() if self.memory is None else self.memory.ask(provider.name, asked, run)
+                    return await asyncio.wait_for(answer, timeout=limit)
                 except asyncio.TimeoutError:
                     log.warning("%s: překročen časový limit %.0fs", provider.name, limit)
                     if latest and latest[0].journeys:

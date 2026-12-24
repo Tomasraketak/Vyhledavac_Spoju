@@ -389,6 +389,8 @@ class BrowserProvider(Provider):
 #: (v celém okně hledání, bez časového limitu). Spoje za nimi se neukazují
 #: vůbec (bez ceny by jen překážely), takže výsledek je vždy s cenou.
 PRICE_SCOPE_COUNT = 3
+#: … a u dopravců, kde je cena jediný rychlý dotaz (~0,2 s), tolik.
+PRICE_SCOPE_FAST = 6
 
 
 def price_scope(journeys: Sequence[Journey], query: SearchQuery,
@@ -396,7 +398,7 @@ def price_scope(journeys: Sequence[Journey], query: SearchQuery,
     """Spoje, u kterých se má zjistit cena: první ``count`` od zadaného odjezdu."""
     until = scope_end(query, [j.departure for j in journeys])
     ordered = sorted((j for j in journeys if j.departure <= until), key=lambda j: (j.departure, j.arrival))
-    return ordered[:max(count, 1)]
+    return ordered[:max(min(count, query.price_limit or count), 1)]
 
 
 def local_times(journeys: Sequence[Journey]) -> None:

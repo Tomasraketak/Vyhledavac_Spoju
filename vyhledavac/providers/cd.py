@@ -17,8 +17,9 @@ u návštěvníka webu:
 Celé hledání i s cenami trvá asi 4 s; dřívější verze klikala do formuláře
 v prohlížeči 20–60 s a při každé změně stránky přestala fungovat.
 
-Každé hledání má **vlastní relaci**: server si k ní pamatuje poslední dotaz
-a dvě souběžná hledání by si ho přepsala. Limit požadavků je ale společný.
+Souběžná hledání mají každé **svou relaci** (server si k ní pamatuje poslední
+dotaz a přepsala by si ho). Volná relace se použije pro další hledání, takže
+úvodní stránka (180 kB) se nestahuje pokaždé. Limit požadavků je společný.
 """
 
 from __future__ import annotations
@@ -28,6 +29,7 @@ import datetime as dt
 import json
 import logging
 import re
+import time
 from collections import Counter
 from decimal import Decimal
 from typing import Any
@@ -61,6 +63,8 @@ STATION_TTL = 30 * 24 * 3600
 MAX_CONNECTIONS = 8
 #: Kolik stránek spojů nejvýš (po pěti).
 MAX_PAGES = 3
+#: Jak dlouho se smí relace znovu použít (web ji drží asi 20 minut).
+SESSION_TTL = 10 * 60
 NEXT_PAGE = 2
 
 _TOKEN = re.compile(r'name="__RequestVerificationToken"[^>]*value="([^"]+)"'
@@ -103,6 +107,15 @@ class CdProvider(HttpProvider):
     #: konec musí ležet v Česku nebo v sousední zemi.
     area = frozenset({"CZ", "SK", "AT", "DE", "PL", "HU"})
 
+    def __init__(self, **kwargs: Any) -> None:
+        super().__init__(**kwargs)
+        self._idle: list[_Session] = []
+
+    async def aclose(self) -> None:
+        while self._idle:
+            await self._idle.pop().client.close()
+        await super().aclose()
+
     async def search(self, query: SearchQuery) -> list[Journey]:
         from .. import geo
 
@@ -115,14 +128,29 @@ class CdProvider(HttpProvider):
                                                       "(autobusy IDS najde zdroj IDS)")
         origin, destination = await asyncio.gather(self.resolve(query.origin),
                                                    self.resolve(query.destination))
-        async with self.new_client() as client:
-            return await self._search(_Session(self, client), origin, destination, query)
+        session = await self._session()
+        try:
+            found = await self._search(session, origin, destination, query)
+        except BaseException:
+            await session.client.close()         # rozbitou relaci už nepoužívat
+            raise
+        self._idle.append(session)
+        return found
+
+    async def _session(self) -> "_Session":
+        while self._idle:
+            session = self._idle.pop()
+            if time.monotonic() - session.started < SESSION_TTL:
+                return session
+            await session.client.close()
+        return _Session(self, self.new_client())
 
     async def _search(self, session: "_Session", origin: dict[str, Any], destination: dict[str, Any],
                       query: SearchQuery) -> list[Journey]:
         items = await session.open(search_body(origin, destination, query))
         found: dict[Any, tuple[Journey, dict[str, Any]]] = {}
         limit = int(self.options.get("max_connections", MAX_CONNECTIONS))
+        limit = max(1, min(limit, query.price_limit or limit))
         for page in range(MAX_PAGES):
             for item in items:
                 journey = to_journey(item)
@@ -207,8 +235,10 @@ class _Session:
     def __init__(self, provider: CdProvider, client) -> None:
         self.provider = provider
         self.client = client
+        self.started = time.monotonic()
+        self.form_token = ""        # token vyhledávacího formuláře (platí pro celou relaci)
         self.guid = ""
-        self.token = ""
+        self.token = ""             # token stránky výsledků
         self.model: dict[str, Any] = {}
         self.items: list[dict[str, Any]] = []
 
@@ -218,14 +248,21 @@ class _Session:
 
     async def open(self, body: dict[str, Any]) -> list[dict[str, Any]]:
         name = self.provider.name
-        token = find_token(await self.client.get_text(SEARCH_URL))
-        if not token:
-            raise TransientProviderError(name, "stránka ČD nemá token formuláře (změna webu?)")
-        answer = await self.client.post_json(SEARCH_URL, body, referer=SEARCH_URL, headers={
-            "X-RequestToken-CD": token, "X-Requested-With": "XMLHttpRequest"})
-        self.guid = str((answer or {}).get("guid") or "")
+        answer: dict[str, Any] = {}
+        for fresh in ((False, True) if self.form_token else (True,)):
+            if fresh:
+                self.client.new_session()
+                self.form_token = find_token(await self.client.get_text(SEARCH_URL))
+                if not self.form_token:
+                    raise TransientProviderError(name, "stránka ČD nemá token formuláře (změna webu?)")
+            answer = await self.client.post_json(SEARCH_URL, body, referer=SEARCH_URL, headers={
+                "X-RequestToken-CD": self.form_token, "X-Requested-With": "XMLHttpRequest"}) or {}
+            if answer.get("guid"):
+                break                            # stará relace vypršela → jednou znovu s novou
+        token = self.form_token
+        self.guid = str(answer.get("guid") or "")
         if not self.guid:
-            reason = "relace vypršela" if (answer or {}).get("antiForgeryException") else "hledání nepřijato"
+            reason = "relace vypršela" if answer.get("antiForgeryException") else "hledání nepřijato"
             raise TransientProviderError(name, f"ČD: {reason}")
         page = await self.client.get_text(f"{SEARCH_URL}spojeni-tam/{self.guid}", referer=SEARCH_URL)
         self.token = find_token(page) or token

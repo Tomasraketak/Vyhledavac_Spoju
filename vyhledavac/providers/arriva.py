@@ -174,14 +174,14 @@ class ArrivaProvider(HttpProvider):
             "source": {"type": "arriva", "number": origin["id"]},
             "target": {"type": "arriva", "number": destination["id"]},
             "dateTime": when, "maxTransfers": 3, "isDeparture": True,
-        }, referer=SHOP, headers=await self._headers())
+        }, referer=SHOP, headers=await self._headers(), attempts=1)      # 500 = žádné spojení, neopakovat
         link = shop_link(origin["id"], destination["id"], query)
         journeys = []
         for raw in data or []:
             journey = to_journey(raw, link)
             if journey is not None and journey.departure <= query.window_end:
                 journeys.append(journey)
-        await asyncio.gather(*(self._price(j, query) for j in journeys))
+        await asyncio.gather(*(self._price(j, query) for j in journeys[:query.price_limit]))
         return journeys
 
     async def _price(self, journey: Journey, query: SearchQuery) -> None:

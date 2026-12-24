@@ -405,6 +405,10 @@ class Journey:
         )
 
 
+#: Kolik spojů s cenou chce dílčí dotaz travel hacku.
+LEG_RESULTS = 3
+
+
 @dataclass(slots=True)
 class SearchQuery:
     """Vstup vyhledávání. Nemění se v průběhu – hacky si dělají kopie."""
@@ -431,6 +435,9 @@ class SearchQuery:
     #: Pouze spojení (jízdní řád) bez zjišťování cen a bez travel hacků –
     #: ptá se jen rychlých zdrojů jízdních řádů a výrazně šetří čas.
     connections_only: bool = False
+    #: Nejvýš u kolika spojů zjišťovat cenu tam, kde stojí samostatný dotaz
+    #: (``None`` = kolik uzná dopravce). Nastavují dílčí dotazy travel hacků.
+    price_limit: int | None = None
 
     @property
     def trains_only(self) -> bool:
@@ -469,6 +476,8 @@ class SearchQuery:
             origin=origin,
             destination=destination,
             departure=departure or self.departure,
+            # hack hledá jeden konkrétní spoj – šetříme dotazy na ceny ostatních
+            price_limit=LEG_RESULTS,
         )
 
 
@@ -496,6 +505,8 @@ class ProviderResult:
     #: Dopravce se pro tohle hledání vůbec nedotazoval (např. ÖBB na
     #: vnitrostátní cestě po Česku) – důvod je v ``error``.
     skipped: bool = False
+    #: Odpověď je z paměti programu (``memory``), dopravce se neptalo.
+    cached: bool = False
 
     @property
     def ok(self) -> bool:

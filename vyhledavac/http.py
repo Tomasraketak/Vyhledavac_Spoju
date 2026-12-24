@@ -339,8 +339,12 @@ class HttpClient:
         data: Any = None,
         referer: str | None = None,
         expect_json: bool = True,
+        attempts: int | None = None,
     ) -> httpx.Response:
-        """Provede požadavek s opakováním. Vyhazuje ``ProviderError`` potomky."""
+        """Provede požadavek s opakováním. Vyhazuje ``ProviderError`` potomky.
+
+        ``attempts`` přebije počet pokusů (API, kde 5xx znamená „nic nenalezeno“)."""
+        attempts = max(1, attempts or self.retry.attempts)
         await self.start()
         assert self._client is not None
 
@@ -355,11 +359,11 @@ class HttpClient:
 
         last_exc: Exception | None = None
         slept_for_retry = False
-        for attempt in range(self.retry.attempts):
+        for attempt in range(attempts):
             if attempt and not slept_for_retry:
                 delay = self.retry.delay_for(attempt - 1)
                 log.debug("%s: pokus %d/%d za %.1fs", self.provider,
-                          attempt + 1, self.retry.attempts, delay)
+                          attempt + 1, attempts, delay)
                 await asyncio.sleep(delay)
             slept_for_retry = False
 
@@ -383,7 +387,7 @@ class HttpClient:
                     # řekli si o delší pauzu, než má smysl čekat – dodržíme ji
                     self.cool_down.pause(self.provider, host, retry_after)
                     raise last_exc
-                if attempt + 1 < self.retry.attempts:
+                if attempt + 1 < attempts:
                     wait = retry_after if retry_after is not None else self.retry.delay_for(attempt)
                     await asyncio.sleep(wait)
                     slept_for_retry = True
