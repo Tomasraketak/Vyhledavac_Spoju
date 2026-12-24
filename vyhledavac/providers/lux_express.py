@@ -93,6 +93,9 @@ class LuxExpressProvider(HttpProvider):
         return found
 
     async def search(self, query: SearchQuery) -> list[Journey]:
+        ends = {geo.country_of(query.origin), geo.country_of(query.destination)}
+        if None not in ends and (not ends & set(self.home) or ends - set(self.countries)):
+            raise StationNotFoundError(self.name, "ptáme se jen na cesty z a do Pobaltí")
         origin = await self.stop(query.origin)
         destination = await self.stop(query.destination)
         classes = [{"Id": GROUP + key, "Count": count} for key, count in fare_classes(query).items()]

@@ -72,3 +72,9 @@ def test_lux_express_prefers_main_station_in_the_right_country():
     assert lux_express.pick_stop("Riga", cities)["id"] == 2
     assert lux_express.pick_stop("Riga Airport", cities)["id"] == 1
     assert lux_express.pick_stop("Praha", cities) is None
+
+
+@pytest.mark.parametrize("origin,destination", [("Praha", "Brno"), ("Praha", "Vídeň"), ("Riga", "Paris")])
+def test_lux_express_is_not_asked_elsewhere(origin, destination):
+    with pytest.raises(StationNotFoundError):                 # bez jediného dotazu na web
+        asyncio.run(lux_express.LuxExpressProvider(cache=MemoryCache()).search(query(origin, destination)))
