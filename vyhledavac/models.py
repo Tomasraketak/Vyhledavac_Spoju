@@ -93,6 +93,8 @@ class DiscountCard(str, Enum):
     CZ_STUDENT = "cz_student"
     CZ_SENIOR = "cz_senior"
     CZ_CHILD = "cz_child"
+    CZ_IN_25 = "cz_in_25"        # In Karta 25 (ČD)
+    CZ_IN_50 = "cz_in_50"        # In Karta 50 (ČD)
     SK_FREE = "sk_free"          # slovenská 100% sleva (studenti/senioři)
     AT_VORTEILSCARD = "at_vorteilscard"
     DE_BAHNCARD_25 = "de_bahncard_25"

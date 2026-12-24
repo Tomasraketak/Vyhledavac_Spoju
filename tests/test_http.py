@@ -1,10 +1,14 @@
-"""Odolnost HTTP klienta – retry, detekce blokace, rotace identity."""
+"""Odolnost HTTP klienta – retry, detekce blokace, přestávky po odmítnutí."""
+
+import asyncio
 
 import httpx
 import pytest
 
-from vyhledavac.errors import BlockedError, TransientProviderError
-from vyhledavac.http import HttpClient, RetryPolicy, build_headers, looks_blocked
+from vyhledavac.errors import BlockedError, RateLimitedError, TransientProviderError
+from vyhledavac.http import (
+    CoolDown, HttpClient, RetryPolicy, build_headers, looks_blocked, shared_limiter,
+)
 
 
 def test_detects_cloudflare_page_behind_http_200():
@@ -59,21 +63,59 @@ async def test_retries_then_succeeds():
 
 
 @pytest.mark.asyncio
-async def test_block_raises_blocked_error_and_rotates_identity():
-    seen_agents = []
+async def test_refusal_is_not_repeated_and_leads_to_a_pause():
+    """Odmítnutí se neopakuje; po druhém v řadě hostitel nedostane žádný dotaz."""
+    calls = []
 
     def handler(request):
-        seen_agents.append(request.headers.get("user-agent"))
+        calls.append(request.headers.get("user-agent"))
         return httpx.Response(403, text="Access denied")
 
     client = HttpClient("test", retry=RetryPolicy(attempts=3, base_delay=0.01, jitter=0))
     client._client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
     try:
+        for expected in (1, 2, 2, 2):
+            with pytest.raises(BlockedError):
+                await client.get_json("https://example.test/api")
+            assert len(calls) == expected
+        assert 0 < client.cool_down.paused()["test"] <= CoolDown.BASE
         with pytest.raises(BlockedError):
-            await client.get_json("https://example.test/api")
-        assert len(seen_agents) == 3
+            await client.get_json("https://other.test/api")      # jiný hostitel pauzu nemá
+        assert len(calls) == 3
     finally:
         await client.close()
+
+
+@pytest.mark.asyncio
+async def test_success_clears_strikes_and_long_retry_after_is_respected():
+    answers = [httpx.Response(403), httpx.Response(200, json={}), httpx.Response(403),
+               httpx.Response(200, json={}), httpx.Response(429, headers={"Retry-After": "120"})]
+    client = HttpClient("test", retry=RetryPolicy(attempts=3, base_delay=0.01, jitter=0))
+    client._client = httpx.AsyncClient(transport=httpx.MockTransport(lambda request: answers.pop(0)))
+    try:
+        for _ in range(2):
+            with pytest.raises(BlockedError):
+                await client.get_json("https://example.test/api")
+            await client.get_json("https://example.test/api")
+        with pytest.raises(RateLimitedError):
+            await client.get_json("https://example.test/api")
+        assert client.cool_down.remaining("test", "example.test") > 100
+    finally:
+        await client.close()
+
+
+def test_limits_are_shared_between_searches():
+    async def run():
+        a = shared_limiter("Dopravce", min_interval=0.1, concurrency=2)
+        return a is shared_limiter("Dopravce", min_interval=0.1, concurrency=2), \
+            a is shared_limiter("Jiný", min_interval=0.1, concurrency=2)
+
+    assert asyncio.run(run()) == (True, False)
+
+
+def test_plain_client_does_not_pretend_to_be_a_browser():
+    headers = build_headers({"user_agent": "Mozilla/5.0 Chrome"}, plain=True)
+    assert "User-Agent" not in headers and not any(k.lower().startswith("sec-") for k in headers)
 
 
 @pytest.mark.asyncio

@@ -33,6 +33,8 @@ MAX_DAYS = 14
 FAST_OPTIONS: dict[str, dict[str, Any]] = {
     "RegioJet": {"detail_limit": 0},
     "ÖBB": {"price_pages": 1, "browser_fallback": False},
+    # cena = dotaz na spoj: čtyři spoje rozložené po dni místo všech
+    "ČD": {"max_connections": 10, "sample": 4},
 }
 #: Zdroje, které pro cenový kalendář nedávají smysl (pomalé HTML detailové skrapování
 #: pevných krajských tarifů, které se mezi dny nemění).

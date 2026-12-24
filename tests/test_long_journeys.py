@@ -5,7 +5,6 @@ import datetime as dt
 from vyhledavac import idos
 from vyhledavac.models import DEFAULT_TZ
 from vyhledavac.normalize import same_place
-from vyhledavac.providers.cd import _shift_by_duration
 
 
 def _leg(line, dep, origin, arr, destination):
@@ -64,13 +63,6 @@ def test_idos_small_overlap_is_not_a_new_day():
                 _leg("Metro C", "8:40", "Praha hl.n.", "9:00", "Florenc"))
     [conn] = idos.parse_results(page, dt.date(2026, 12, 10))
     assert conn.legs[1].departure == at(10, 8, 40)
-
-
-def test_cd_duration_adds_days():
-    dep = at(10, 8, 7)
-    assert _shift_by_duration(dep, at(10, 13, 23), "29:16 hod.") == at(11, 13, 23)
-    assert _shift_by_duration(dep, at(10, 13, 23), "5:16 hod.") == at(10, 13, 23)
-    assert _shift_by_duration(dep, at(10, 13, 23), "1 d 5:16") == at(11, 13, 23)
 
 
 def test_scandinavian_city_names():

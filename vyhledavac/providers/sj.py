@@ -117,6 +117,8 @@ class SjProvider(HttpProvider):
     international_only = True
     referer = WEB
     min_interval = 0.15
+    # „Chrome“, který se tak na úrovni spojení nechová, API odmítne (406); obyčejný klient projde
+    plain_client = True
 
     # ---- přístup k API --------------------------------------------------------------
     async def api_keys(self) -> dict[str, str]:

@@ -83,7 +83,7 @@ from .base import BrowserProvider
 
 log = logging.getLogger(__name__)
 
-SEARCH_URL = "https://oneticket.cz/search"
+SEARCH_URL = "https://oneticket.gov.cz/search"
 
 COOKIE_BUTTONS = [
     "button:has-text('Povolit jen nezbytné')",
@@ -105,7 +105,8 @@ FARE_LABELS = {
     "SENIOR": "Senior 65+ let",
 }
 
-API_HOST = "clientapi.oneticket.cz"
+#: Web se na podzim 2026 přestěhoval z oneticket.cz na oneticket.gov.cz.
+API_HOST = "clientapi.oneticket."
 
 _PRICE_RE = re.compile(r"(\d[\d\s ]*(?:[.,]\d{1,2})?)\s*(?:Kč|CZK)", re.IGNORECASE)
 _TIME_RE = re.compile(r"\b(\d{1,2}):(\d{2})\b")

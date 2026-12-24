@@ -86,28 +86,6 @@ def test_oneticket_fare(passenger, key):
     (Passenger(age=40), "Dospělý 26—64 let"),
 ])
 def test_cd_tariff(passenger, label):
-    from vyhledavac.providers.cd import _cd_tariff, _tariff_label
+    from vyhledavac.providers.cd import _tariff_label
 
     assert _tariff_label(passenger) == label
-
-
-def test_cd_patterns_match_real_button_titles():
-    """Titulky tlačítek zkopírované z cd.cz (září 2026)."""
-    import re
-    from vyhledavac.providers.cd import _cd_tariff
-
-    titles = [
-        "Přidat cestujícího Dospělý 65 let a starší",
-        "Přidat cestujícího Dospělý 26—64 let, IN 25",
-        "Přidat cestujícího Junior 18—25 let, Žákovský průkaz ČR",
-        "Přidat cestujícího Junior 18—25 let",
-        "Přidat cestujícího Junior 15—17 let",
-        "Přidat cestujícího Dítě 10—14 let",
-        "Přidat cestujícího Dítě 6—9 let",
-        "Přidat cestujícího Dítě 0—5 let",
-    ]
-    for age, cards, expected in [(21, ISIC, 2), (21, (), 3), (16, (), 4), (12, (), 5),
-                                 (8, (), 6), (3, (), 7), (70, (), 0)]:
-        _, pattern = _cd_tariff(Passenger(age=age, cards=cards))
-        hits = [i for i, t in enumerate(titles) if re.search(pattern, t)]
-        assert hits == [expected], (age, cards, hits)

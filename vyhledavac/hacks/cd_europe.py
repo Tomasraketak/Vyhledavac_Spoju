@@ -19,7 +19,7 @@ a ten se musí použít v celé jeho trase; slevy pro děti a studenty jen v ČR
    v Rakousku (Graz → Leoben v sobotu) místo jízdenky ÖBB zemskou
    jízdenkou na den (Steiermark, Kärnten, Salzburg, Tirol 2Plus, VMOBIL …).
 
-Šetrnost: každý hack se ptá ČD (prohlížeč) nejvýš jednou nebo dvakrát
+Šetrnost: každý hack se ptá ČD nejvýš jednou nebo dvakrát
 a jen tehdy, když trasa podmínky opravdu splňuje (zastávka na trase,
 kategorie vlaků). Dílčí dotazy sdílí cache enginu.
 """

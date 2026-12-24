@@ -138,7 +138,7 @@ def test_short_city_ride_between_long_legs_is_local():
 
 
 def test_long_browser_queue_is_skipped():
-    """Deset spojů čekalo na ČD přes prohlížeč (102 s) a mezitím vypršel čas –
+    """Deset spojů čekalo na dopravce přes prohlížeč (102 s) a mezitím vypršel čas –
     PKP pak už nedostal šanci. Při dlouhé frontě se prohlížeč přeskočí."""
     import time
 
@@ -146,14 +146,28 @@ def test_long_browser_queue_is_skipped():
 
     hack = IdosCompleteHack()
     hack._hard_stop = time.monotonic() + 600
-    hack._browser_queue = {"ČD": 0}
-    assert hack._browser_wait(["ČD"]) is None
-    hack._browser_queue = {"ČD": 1}
-    assert hack._browser_wait(["ČD"]) is None            # krátká fronta – počkat
-    hack._browser_queue = {"ČD": BROWSER_QUEUE_MAX}
-    assert hack._browser_wait(["ČD"]) is not None
-    hack._browser_queue = {"ČD": 1}
+    hack._browser_queue = {"ZSSK": 0}
+    assert hack._browser_wait(["ZSSK"]) is None
+    hack._browser_queue = {"ZSSK": 1}
+    assert hack._browser_wait(["ZSSK"]) is None            # krátká fronta – počkat
+    hack._browser_queue = {"ZSSK": BROWSER_QUEUE_MAX}
+    assert hack._browser_wait(["ZSSK"]) is not None
+    hack._browser_queue = {"ZSSK": 1}
     hack._hard_stop = time.monotonic() + 20                # nestihlo by se
+    assert hack._browser_wait(["ZSSK"]) is not None
+
+
+def test_cd_eshop_queue_is_fast():
+    """E-shop ČD bez prohlížeče: pět čekajících dotazů není důvod ho přeskočit."""
+    import time
+
+    from vyhledavac.hacks.idos_complete import BROWSER_QUEUE_MAX, FAST_PARALLEL, IdosCompleteHack
+
+    hack = IdosCompleteHack()
+    hack._hard_stop = time.monotonic() + 600
+    hack._browser_queue = {"ČD": BROWSER_QUEUE_MAX}
+    assert hack._browser_wait(["ČD"]) is None
+    hack._browser_queue = {"ČD": BROWSER_QUEUE_MAX * FAST_PARALLEL}
     assert hack._browser_wait(["ČD"]) is not None
 
 

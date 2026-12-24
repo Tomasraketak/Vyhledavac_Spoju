@@ -302,6 +302,11 @@ class HttpProvider(Provider):
     #: robotům (AWS WAF u Vy, Akamai u DB) reagují na dávky souběžných dotazů
     #: blokací – těm stačí jeden dotaz po druhém.
     concurrency: ClassVar[int] = 4
+    #: Neposílat hlavičky prohlížeče – API, která falešný Chrome odmítají
+    #: a obyčejnému klientovi odpoví (SJ).
+    plain_client: ClassVar[bool] = False
+    #: Vlastní ``Accept-Encoding`` (CFR posílá komprimované odpovědi vadně).
+    accept_encoding: ClassVar[str | None] = None
 
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
@@ -309,16 +314,20 @@ class HttpProvider(Provider):
 
     @property
     def client(self):
-        from ..http import HostLimiter, HttpClient
-
         if self._client is None:
-            self._client = HttpClient(
-                self.name,
-                language=self.options.get("language", "cs"),
-                limiter=HostLimiter(min_interval=self.min_interval, concurrency=self.concurrency),
-                proxy=self.options.get("proxy"),
-            )
+            self._client = self.new_client()
         return self._client
+
+    def new_client(self, **kwargs: Any):
+        """Klient s vlastní relací (cookies); limity a přestávky po odmítnutí
+        jsou společné pro všechny klienty dopravce v procesu."""
+        from ..http import COOL_DOWN, HttpClient, shared_limiter
+
+        kwargs.setdefault("language", self.options.get("language", "cs"))
+        kwargs.setdefault("limiter", shared_limiter(self.name, min_interval=self.min_interval,
+                                                    concurrency=self.concurrency))
+        return HttpClient(self.name, proxy=self.options.get("proxy"), plain=self.plain_client,
+                          accept_encoding=self.accept_encoding, cool_down=COOL_DOWN, **kwargs)
 
     async def aclose(self) -> None:
         if self._client is not None:

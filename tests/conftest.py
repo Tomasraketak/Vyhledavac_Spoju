@@ -57,3 +57,13 @@ def journey_factory():
 @pytest.fixture
 def clock():
     return at
+
+
+@pytest.fixture(autouse=True)
+def _fresh_cool_down():
+    """Přestávky dopravců po odmítnutí jsou společné pro proces – mezi testy ne."""
+    from vyhledavac.http import COOL_DOWN
+
+    COOL_DOWN.clear()
+    yield
+    COOL_DOWN.clear()
