@@ -66,8 +66,9 @@ MAX_FROM_MEMORY = 25
 MEMORY_TIME = 8
 #: Kdo prodává jízdenky na úseky mimo IDS (bez prohlížeče).
 SELLERS = ["Arriva", "Bileto", "RegioJet", "FlixBus", "LeoExpress"]
-#: Prodejci jízdenek na vlaky ČD přes prohlížeč – ptáme se jich, jen když je
-#: uživatel zapnul (engine je jinak vynechá), a jen na vlaky ČD.
+#: Prodejci jízdenek na vlaky ČD, kteří mají vlastní frontu: e-shop ČD (přímé
+#: dotazy, ~5 s) a OneTicket (prohlížeč – jen když ho uživatel zapnul). Ptáme
+#: se jich jen na vlaky ČD a OneTicket až tehdy, když cenu nedaly ČD.
 BROWSER_SELLERS = ["ČD", "OneTicket"]
 SAME_DEPARTURE = dt.timedelta(minutes=3)
 SAME_ARRIVAL = dt.timedelta(minutes=6)
@@ -78,7 +79,7 @@ MAX_SPLITS = 3
 #: Kolik různých míst lomu se ocení, než se vybere nejlevnější (nejdelší začátek,
 #: první hranice a další) – zbytek doplní skladba z už známých odpovědí.
 MAX_SPLIT_OPTIONS = 3
-#: Prodejci přes prohlížeč: ČD prodá cestu z Česka (a do Česka) do celé Evropy
+#: Prodejci s frontou: ČD prodá cestu z Česka (a do Česka) do celé Evropy
 #: – často levněji díky Včasné jízdence Evropa; ZSSK po Slovensku a ze Slovenska.
 BROWSER_FROM = {"ČD": "CZ", "ZSSK": "SK"}
 #: ZSSK e-shop prodá jen po Slovensku a do sousedních zemí (Trnava → Mnichov
@@ -124,8 +125,14 @@ JOURNEY_TIME = 100
 TOTAL_TIME = 150
 #: Kolik začátků lomu se zeptá najednou (dotazy běží souběžně, ne po jednom).
 PREFETCH = 4
-#: Typická doba jednoho dotazu přes prohlížeč (ČD) v sekundách.
+#: Typická doba jednoho dotazu přes prohlížeč (ZSSK, OneTicket) v sekundách …
 BROWSER_QUERY_S = 22.0
+#: … a kolik času zabere dotaz prodejci bez prohlížeče, kterému se posílá
+#: ``FAST_PARALLEL`` dotazů naráz (e-shop ČD: spoje i s cenami za ~5 s).
+FAST_QUERY_S = 2.0
+FAST_PARALLEL = 3
+#: Nejvýš tolik dotazů na e-shop ČD za celé hledání (každý = až deset požadavků).
+FAST_TOTAL = 30
 #: Když na prohlížeč už čeká tolik dotazů, další se zkusí jinde (rychlí prodejci).
 BROWSER_QUEUE_MAX = 5
 
@@ -144,6 +151,9 @@ class IdosCompleteHack(TravelHack):
         # spoje dopravců s celou trasou, ale bez ceny (ČD Třeboň → Brašov: do Rumunska
         # neprodá) – po kusech je prodají jiní (ÖBB/MÁV do Budapešti, MÁV dál)
         priced = {(j.departure, j.arrival) for j in journeys if j.price is not None}
+        # Tentýž spoj už někdo prodává s cenou (RJ 1033 z IDOS × z RegioJetu) –
+        # oceňovat ho znovu po kusech by byly jen dotazy navíc.
+        todo = [j for j in todo if j.price is not None or (j.departure, j.arrival) not in priced]
         known = {(j.departure, j.arrival) for j in todo}
         singles = 0
         for j in sorted(journeys, key=lambda j: j.departure):
@@ -184,44 +194,46 @@ class IdosCompleteHack(TravelHack):
         # jízdenky na kus cesty poslouží i jiným spojům se stejnými vlaky
         self._routes = [j for j in journeys if (j.provider == "IDS" and j.raw.get("plans"))
                         or (j.raw.get("partial") or {}).get("czk")]
+        found: list[Journey] = []
+
         async def one(n: int, journey: Journey, ask: SearchFn = search) -> list[Journey]:
             set_tag(f"#{n}")             # spoje běží souběžně – v trasování je rozliší číslo
             if ask is not search:
                 transfer.OFFLINE.set(True)       # z paměti: ani přestupy po síti
             try:
-                return await self._complete(query, journey, ask)
+                done = await self._complete(query, journey, ask)
+                found.extend(done)
+                self.publish(list(found))         # oceněný spoj ukázat hned
+                return done
             except Exception:
                 log.exception("idos_complete: dopočet selhal")
                 return []
 
-        # spoje souběžně; dotazy přes prohlížeč (ČD, ZSSK) ale po jednom –
-        # souběžné stránky prohlížeče nestíhaly časový limit
-        self._browser_locks: dict[str, asyncio.Lock] = {}
+        # spoje souběžně; dotazy přes prohlížeč (ZSSK) ale po jednom – souběžné
+        # stránky prohlížeče nestíhaly časový limit; e-shop ČD po FAST_PARALLEL
+        self._browser_locks: dict[str, asyncio.Semaphore] = {}
         #: Kolik dotazů na každého prodejce přes prohlížeč čeká nebo běží.
         self._browser_queue: dict[str, int] = {}
         engine = getattr(search, "__self__", None)
         self._engine_time_left = getattr(engine, "hack_time_left", None)
+        self._enabled = {p.name for p in engine.providers} if hasattr(engine, "providers") else None
         self._browser_left = BROWSER_TOTAL
+        self._fast_left = FAST_TOTAL
         self._idos_left = IDOS_TOTAL
         # strop hacku: aspoň TOTAL_TIME, u dlouhé cesty tolik, kolik dovolí engine
         engine_left = self._engine_time_left() if callable(self._engine_time_left) else None
         self._hard_stop = time.monotonic() + max(TOTAL_TIME, engine_left or 0.0)
-        found: list[Journey] = []
-        for part in await asyncio.gather(*(one(n, j) for n, j in enumerate(todo, 1))):
-            found.extend(part)
+        await asyncio.gather(*(one(n, j) for n, j in enumerate(todo, 1)))
         # další spoje už bez dotazů – jen z odpovědí, které přišly (FlixBus
         # Olomouc → Katovice a IC Katovice → Varšava známe z dřívějších kusů)
         later = _distinct_trips(later, [*journeys, *found])
         if later:
             trace(f"… dalších {len(later)} spojů oceňuji jen z už známých odpovědí (bez dotazů)")
             try:
-                parts = await asyncio.wait_for(asyncio.gather(
+                await asyncio.wait_for(asyncio.gather(
                     *(one(n, j, _memory) for n, j in enumerate(later, len(todo) + 1))), MEMORY_TIME)
             except asyncio.TimeoutError:
                 trace("⚠ oceňování z paměti nestihlo – nechávám, co je")
-                parts = []
-            for part in parts:
-                found.extend(part)
         try:
             found.extend(await self._cheaper_sellers(query, journeys))
         except Exception:
@@ -287,7 +299,8 @@ class IdosCompleteHack(TravelHack):
             now = time.monotonic()
             # po vyčerpání času na spoj už jen rychlé dotazy bez prohlížeče (FlixBus
             # Mnichov → Curych), do celkového limitu hacku
-            slow = kw.get("allow_browser") or list(kw.get("only") or ()) == ["IDS"]
+            browser = kw.get("allow_browser") and _needs_browser(kw.get("only"))
+            slow = browser or list(kw.get("only") or ()) == ["IDS"]
             if now > hard_stop or (now > until[0] and slow):
                 if "time" not in warned:
                     warned.add("time")
@@ -299,9 +312,14 @@ class IdosCompleteHack(TravelHack):
                     trace("⚠ vyčerpán limit dotazů na prodejce – dál jen z už známých odpovědí")
                 return []
             asked.add(key)
-            if kw.get("allow_browser"):
+            if kw.get("allow_browser") and not browser:
+                if self._fast_left <= 0:
+                    trace("⚠ vyčerpán limit dotazů na e-shop ČD – ptám se jen ostatních")
+                    return []
+                self._fast_left -= 1
+            elif browser:
                 if budget[1] <= 0 or self._browser_left <= 0:
-                    trace("⚠ vyčerpán limit dotazů přes prohlížeč (ČD, ZSSK) – ptám se jen ostatních")
+                    trace("⚠ vyčerpán limit dotazů přes prohlížeč (ZSSK, OneTicket) – ptám se jen ostatních")
                     return []
                 budget[1] -= 1
                 self._browser_left -= 1
@@ -423,17 +441,21 @@ class IdosCompleteHack(TravelHack):
         víc než ``BROWSER_QUEUE_MAX`` dotazů před námi, nebo by dotaz doběhl až
         po konci času hacků."""
         queue = getattr(self, "_browser_queue", {})
-        waiting = max((queue.get(name, 0) for name in names), default=0)
+        # nejhorší fronta z oslovených: (sekundy na dotaz, kolik jich čeká, strop)
+        slowest = max(names, key=lambda name: queue.get(name, 0) * _query_time(name), default=None)
+        waiting = queue.get(slowest, 0) if slowest is not None else 0
         if not waiting:
             return None
-        wait = waiting * BROWSER_QUERY_S
+        per_query = _query_time(slowest)
+        limit = BROWSER_QUEUE_MAX if per_query == BROWSER_QUERY_S else BROWSER_QUEUE_MAX * FAST_PARALLEL
+        wait = waiting * per_query
         left = self._hard_stop - time.monotonic() if hasattr(self, "_hard_stop") else None
         time_left = getattr(self, "_engine_time_left", None)
         if callable(time_left):
             engine_left = time_left()
             if engine_left is not None:
                 left = engine_left if left is None else min(left, engine_left)
-        if waiting >= BROWSER_QUEUE_MAX or (left is not None and wait + BROWSER_QUERY_S > left):
+        if waiting >= limit or (left is not None and wait + per_query > left):
             return wait
         return None
 
@@ -455,7 +477,7 @@ class IdosCompleteHack(TravelHack):
             known.add(start)                 # ani do Česka – z té země ČD neprodává
         if start == "CZ" and end and end != "CZ":
             known.add(end)
-        trace(f"ℹ prohlížeč na {start or '?'} → {end or '?'} cenu nedává – příště se neptám")
+        trace(f"ℹ vlakový e-shop na {start or '?'} → {end or '?'} cenu nedává – příště se neptám")
 
     async def _variants(self, query: SearchQuery, segments: list[Journey]) -> list[Journey]:
         """Jiné navazující spoje na zbytek cesty za jízdenkami IDS (Trhové Sviny →
@@ -814,8 +836,10 @@ class IdosCompleteHack(TravelHack):
         trace(f"? {origin} → {destination} {first.departure:%H:%M}–{last.arrival:%H:%M} "
               f"({', '.join(sorted(crossed)) or '?'}): ptám se {', '.join(plain) or '–'}"
               + (" | e-shop IDOS" if idos_ask else "")
-              + (f" | prohlížeč: {', '.join(browser)}" if browser else ""))
-        asks = [(plain, False)] + ([(["IDS"], False)] if idos_ask else []) + ([(browser, True)] if browser else [])
+              + (f" | vlakové e-shopy: {', '.join(browser)}" if browser else ""))
+        # OneTicket (prohlížeč) až po ČD a jen když ČD tentýž vlak neocenily
+        queued = [[n for n in browser if n != "OneTicket"], [n for n in browser if n == "OneTicket"]]
+        asks = [(plain, False)] + ([(["IDS"], False)] if idos_ask else []) + [(names, True) for names in queued if names]
         # vlak ČD po Česku: Arriva prodá jízdenku SJT, ale ČD (e-shop IDOS) se
         # zeptat i tak – bývá stejně drahá nebo levnější a je to dopravce vlaku;
         # do ciziny taky – ČD bývá výrazně levnější než ÖBB (Praha → Offenburg
@@ -830,7 +854,11 @@ class IdosCompleteHack(TravelHack):
                                  search(query.leg_query(origin, destination, since), only=["IDS"]),
                                  return_exceptions=True)
         options: list[Journey] = []
+        enabled = getattr(self, "_enabled", None)
         for only, allow_browser in asks:
+            if allow_browser and enabled is not None:
+                # skutečný prohlížeč (OneTicket, ZSSK) jen když ho uživatel zapnul
+                only = [n for n in only if n in enabled or not _needs_browser([n])]
             if not only:
                 continue
             key = (normalize(origin), normalize(destination), allow_browser, tuple(only) == ("IDS",))
@@ -845,7 +873,7 @@ class IdosCompleteHack(TravelHack):
                     continue                 # limit dotazů na IDOS za hledání vyčerpán
                 self._idos_left -= 1
             if allow_browser and self._browser_unpriced(ends):
-                trace(f"– prohlížeč ({', '.join(only)}): z/do {' → '.join(c or '?' for c in ends)} "
+                trace(f"– {', '.join(only)}: z/do {' → '.join(c or '?' for c in ends)} "
                       "cenu nedává (zjištěno dřív) – neptám se")
                 continue
             if allow_browser and search is not _memory and plain and \
@@ -855,7 +883,7 @@ class IdosCompleteHack(TravelHack):
                     # Fronta na prohlížeč (dotaz ~20 s, jdou po jednom) by spotřebovala
                     # čas, ve kterém se rychlí prodejci zeptají na lomy a po dopravcích
                     # (Ostrava → Krakov: 102 s čekání na ČD, pak už PKP nedostal šanci).
-                    trace(f"– prohlížeč ({', '.join(only)}): fronta ~{wait:.0f} s – ptám se rychlejších prodejců")
+                    trace(f"– {', '.join(only)}: fronta ~{wait:.0f} s – ptám se rychlejších prodejců")
                     continue
             # znovu se ptá, dokud tentýž spoj nemá v odpovědích cenu (DSB vrací
             # Öresundståg bez ceny, SJ ho prodá – ale odpověděl jen na dřívější čas)
@@ -873,7 +901,8 @@ class IdosCompleteHack(TravelHack):
                         queue = self.__dict__.setdefault("_browser_queue", {})
                         queue[name] = queue.get(name, 0) + 1
                         try:
-                            async with locks.setdefault(name, asyncio.Lock()):
+                            async with locks.setdefault(name, asyncio.Semaphore(
+                                    1 if _needs_browser([name]) else FAST_PARALLEL)):
                                 wait = time.monotonic() - asked_at
                                 # fronta na prohlížeč není práce na spoji – posunout limit
                                 # hned, jinak by se po čekání dotaz už vůbec neodeslal
@@ -893,12 +922,13 @@ class IdosCompleteHack(TravelHack):
                                          allow_browser=allow_browser, only=only)
                 with nested():
                     trace(f"⏱ {', '.join(only)}: {len(fresh)} spojů za {time.monotonic() - started - waited:.0f} s"
-                          + (f" (čekání na prohlížeč {waited:.0f} s)" if waited >= 1 else ""))
+                          + (f" (čekání ve frontě {waited:.0f} s)" if waited >= 1 else ""))
                 cached = cached + list(fresh)
                 self._seen[key] = cached
                 if allow_browser and fresh and all(o.price is None for o in fresh):
                     self._learn_unpriced(ends)
-            options.extend(cached)
+            known = {id(o) for o in options}
+            options.extend(o for o in cached if id(o) not in known)
         # jen spoje opravdu z místa do místa (prodejce může vrátit i jiný cíl)
         start, end = _end_countries(run)
         def place_ok(o: Journey) -> bool:
@@ -1186,6 +1216,15 @@ async def _reachable(ready: dt.datetime, at: str, where: str, departure: dt.date
     if not at or transfer.same_station(at, where):
         return ready + same_gap <= departure
     return ready + await transfer.transfer_time(at, where, ready) <= departure
+
+
+def _needs_browser(names: Sequence[str] | None) -> bool:
+    """Je mezi prodejci někdo, koho obsluhuje prohlížeč (desítky sekund na dotaz)?"""
+    return any(name in PROVIDERS and getattr(PROVIDERS.get(name), "needs_browser", False) for name in names or ())
+
+
+def _query_time(name: str) -> float:
+    return BROWSER_QUERY_S if _needs_browser([name]) else FAST_QUERY_S
 
 
 def _plan_text(rides: list[Leg], seg: dict) -> str:

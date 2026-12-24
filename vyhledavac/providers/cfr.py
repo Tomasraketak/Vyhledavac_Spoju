@@ -107,6 +107,8 @@ class CfrProvider(HttpProvider):
     international_only = True
     referer = WEB
     min_interval = 0.35
+    # komprimovaná odpověď nese dvakrát Transfer-Encoding a httpx ji odmítne
+    accept_encoding = "identity"
 
     # ---- stanice -------------------------------------------------------------------
     async def stations(self) -> list[str]:

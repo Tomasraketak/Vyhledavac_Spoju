@@ -30,12 +30,12 @@
 
   // Druhy dopravy: vlak / autobus / MHD. Pěšky se nepočítá jako prostředek.
   const MODE = {
-    train: { icon: 'train-front', bg: 'var(--color-text)', fg: 'var(--color-bg)', group: 'train', name: 'Vlak' },
-    bus: { icon: 'bus', bg: 'var(--mode-bus)', fg: 'var(--mode-on)', group: 'bus', name: 'Autobus' },
-    metro: { icon: 'train-front-tunnel', bg: 'var(--mode-city)', fg: 'var(--mode-on)', group: 'city', name: 'Metro' },
-    tram: { icon: 'tram-front', bg: 'var(--mode-city)', fg: 'var(--mode-on)', group: 'city', name: 'Tramvaj' },
-    ferry: { icon: 'ship', bg: 'var(--mode-city)', fg: 'var(--mode-on)', group: 'city', name: 'Loď' },
-    unknown: { icon: 'train-front', bg: 'var(--color-text)', fg: 'var(--color-bg)', group: 'train', name: 'Spoj' },
+    train: { icon: 'train-front', group: 'train', name: 'Vlak' },
+    bus: { icon: 'bus', group: 'bus', name: 'Autobus' },
+    metro: { icon: 'train-front-tunnel', group: 'city', name: 'Metro' },
+    tram: { icon: 'tram-front', group: 'city', name: 'Tramvaj' },
+    ferry: { icon: 'ship', group: 'city', name: 'Loď' },
+    unknown: { icon: 'train-front', group: 'train', name: 'Spoj' },
   };
   const modeOf = leg => MODE[leg.mode] || MODE.unknown;
   const ALL_GROUPS = ['train', 'bus', 'city'];
@@ -60,9 +60,10 @@
     if (Array.isArray(saved) && saved.length) {
       return saved.slice(0, MAX_PAX).map(p => ({
         age: Math.max(0, Math.min(120, parseInt(p.age, 10) || 0)), isic: !!p.isic, skFree: !!p.skFree, dTicket: !!p.dTicket,
+        inKarta: ['25', '50'].includes(String(p.inKarta)) ? String(p.inKarta) : '',
       }));
     }
-    return [{ age: store.get('age', 26), isic: store.get('isic', false), skFree: store.get('skFree', false), dTicket: false }];
+    return [{ age: store.get('age', 26), isic: store.get('isic', false), skFree: store.get('skFree', false), dTicket: false, inKarta: '' }];
   }
   // Předplatné IDS: [{pax: index cestujícího | 'all', system: 'PID', zones: 'P, 0, B'}]
   function loadPasses() {
@@ -85,17 +86,18 @@
   const S = {
     meta: null,
     providersOn: null,            // Set jmen – nastaví se po načtení meta
-    provOpen: false,              // rozbalený seznam všech zdrojů dat
+    sheet: null,                  // otevřený panel: pax | sources | ways | settings
+    filtersOpen: false,           // filtry na úzké obrazovce
+    problemsOpen: false,
+    diagOpen: false,
+    trace: [],                    // průběh rozhodování (načte se až v diagnostice)
     hacksOn: new Set(store.get('hacks', ['split_ticket', 'ids_ticket', 'idos_complete', 'obb_partial', 'hub_transfer', 'cd_europe_border', 'cd_europe_beyond', 'regional_pass', 'night_train'])),
     // Cestující: [{age, isic, skFree, dTicket}] – starší verze ukládala jednoho do kořene.
     pax: loadPax(),
     passes: loadPasses(),
     routes: loadRoutes(),
-    pass: false,                  // rozbalený panel Cestující
     modes: [...ALL_GROUPS],
-    adv: false,
     maxT: 'any',
-    direct: false,
     buffer: 0,
     onlyPriced: store.get('onlyPriced', false),
     // pouze spojení (jízdní řád) bez zjišťování cen a bez travel hacků
@@ -153,9 +155,7 @@
     fDate.value = todayIso();
     fTime.value = nowTime();
     fRet.value = store.get('roundTrip', '');
-    document.querySelectorAll('.sf-label[data-icon]').forEach(el => el.insertAdjacentHTML('afterbegin', icon(el.dataset.icon, 13)));
     $('#swap-btn').innerHTML = icon('arrow-left-right', 18);
-    $('#submit-btn').insertAdjacentHTML('beforeend', icon('arrow-right', 16));
     suggester(fFrom);
     suggester(fTo);
   }
@@ -169,8 +169,8 @@
   }
 
   // ---- našeptávač zastávek ---------------------------------------------------
-  // Jeden seznam pod aktivním polem. Leží mimo formulář (ten má overflow:
-  // hidden), pozice se počítá z buňky pole.
+  // Jeden seznam pod aktivním polem. Leží mimo formulář,
+  // pozice se počítá z buňky pole.
   const sugBox = document.createElement('div');
   sugBox.className = 'suggest';
   sugBox.id = 'suggest-list';
@@ -221,7 +221,7 @@
         <span class="sg-icon">${icon(k.icon, 16)}</span>
         <span class="sg-text"><span class="sg-name">${highlight(p.name, q)}</span><span class="sg-sub">${esc(placeSub(p))}</span></span></div>`;
     }).join('');
-    const cell = input.closest('.sf-cell') || input;
+    const cell = input.closest('.place') || input;
     const r = cell.getBoundingClientRect();
     const maxW = Math.max(220, window.innerWidth - 16);
     const width = Math.min(Math.max(r.width, 320), maxW);
@@ -310,7 +310,7 @@
     const trainsOnly = S.modes.length === 1 && S.modes[0] === 'train';
     return {
       from: fFrom.value.trim(), to: fTo.value.trim(), date: fDate.value, time: fTime.value,
-      passengers: S.pax.map((p, i) => ({ age: Number(p.age), isic: p.isic, skFree: p.skFree, dTicket: p.dTicket, passes: passesFor(i) })),
+      passengers: S.pax.map((p, i) => ({ age: Number(p.age), isic: p.isic, skFree: p.skFree, dTicket: p.dTicket, inKarta: p.inKarta || '', passes: passesFor(i) })),
       providers, hacks: S.connectionsOnly ? [] : [...S.hacksOn], regional: S.regional,
       trainsOnly,
       connectionsOnly: S.connectionsOnly,
@@ -318,10 +318,11 @@
     };
   }
 
-  async function startSearch(ev) {
+  async function startSearch(ev, fresh = false) {
     if (ev) ev.preventDefault();
     if (!S.providersOn) return toast('Načítám nastavení, zkuste to za okamžik.');
     const body = buildRequestBody();
+    if (fresh === true) body.fresh = true;
     if (!body.providers.length) return toast('Vyberte alespoň jeden zdroj dat.');
     store.set('roundTrip', fRet.value);
     if (!body.from || !body.to) return toast('Vyplňte odkud a kam.');
@@ -335,6 +336,8 @@
     S.open = null;
     S.stopsOpen.clear();
     S.off.clear();
+    S.problemsOpen = false;
+    S.trace = [];
     S.data = {
       done: false,
       query: { from: body.from, to: body.to, departure: `${body.date}T${body.time}`, roundTrip: body.roundTrip, trainsOnly: body.trainsOnly, connectionsOnly: body.connectionsOnly },
@@ -359,14 +362,29 @@
       const data = JSON.parse(msg.data);
       if (data.id !== S.sid) return;
       S.data = data;
-      if (data.done) { S.searching = false; closeStream(); }
-      renderResults();
+      if (data.done) { S.searching = false; closeStream(); announce(); }
+      scheduleResults();
     };
     es.onerror = () => {
       if (S.es !== es) return;
       closeStream();
       if (S.searching) failClient('Spojení se serverem se přerušilo. Zobrazuji, co stihlo dorazit.');
     };
+  }
+
+  // Snímky chodí rychleji, než má smysl kreslit – nejvýš jednou za snímek obrazovky.
+  let resultsPlanned = false;
+  function scheduleResults() {
+    if (document.hidden || resultsPlanned) { if (document.hidden) renderResults(); return; }
+    resultsPlanned = true;
+    requestAnimationFrame(() => { resultsPlanned = false; renderResults(); });
+  }
+
+  // Čtečce obrazovky řekneme výsledek jednou, ne každý přibylý řádek.
+  const SORT_NAMES = { earliest: 'podle odjezdu', cheapest: 'od nejlevnějšího', fastest: 'od nejrychlejšího', fewest: 'podle počtu přestupů' };
+  function announce() {
+    const n = visibleJourneys().length;
+    $('#status').textContent = `${n} ${pl(n, 'spoj', 'spoje', 'spojů')}, seřazeno ${SORT_NAMES[S.sort]}.`;
   }
 
   function failClient(message) {
@@ -404,7 +422,6 @@
     };
     remember(body.from, body.to);
     renderQuickBar();
-    renderModes();
     renderCalendar();
     let res;
     try {
@@ -412,14 +429,12 @@
     } catch (e) {
       S.calLoading = false;
       S.calError = 'Server vyhledávače neodpovídá.';
-      renderModes();
       return renderCalendar();
     }
     const json = await res.json().catch(() => ({}));
     if (!res.ok) {
       S.calLoading = false;
       S.calError = json.error || 'Cenový kalendář se nepodařilo spustit.';
-      renderModes();
       return renderCalendar();
     }
     S.calId = json.id;
@@ -430,7 +445,7 @@
       if (data.id !== S.calId) return;
       S.calData = data;
       if (data.error) S.calError = data.error;
-      if (data.done) { S.calLoading = false; closeCalStream(); renderModes(); }
+      if (data.done) { S.calLoading = false; closeCalStream();  }
       renderCalendar();
     };
     es.onerror = () => {
@@ -439,7 +454,6 @@
       if (S.calLoading) {
         S.calLoading = false;
         S.calError = 'Spojení se serverem se přerušilo.';
-        renderModes();
         renderCalendar();
       }
     };
@@ -515,7 +529,6 @@
     const activeSort = connOnly && S.sort === 'cheapest' ? 'earliest' : S.sort;
     return getEnriched()
       .filter(j => j.groups.every(g => S.modes.includes(g)))
-      .filter(j => !S.direct || j.realTransfers === 0)
       .filter(j => S.maxT === 'any' || j.realTransfers <= Number(S.maxT))
       .filter(j => j.realTransfers === 0 || j.minWait >= S.buffer)
       .filter(j => !j.carriers.some(c => S.off.has(c)))
@@ -528,7 +541,7 @@
   // Spoje se stejným odjezdem: nechat jen ty, které za něco stojí.
   //  - přijede později a není levnější -> pryč (levnější pozdější zůstane),
   //  - stejný příjezd i cena -> zůstane ten s méně přestupy,
-  //  - pořád shoda -> náhodně jeden (náhoda je pevná po dobu načtené stránky,
+  //  - pořád shoda -> přímý prodej u dopravce před e-shopem IDOS, jinak náhodně jeden (náhoda je pevná po dobu načtené stránky,
   //    ať výběr při každém překreslení neposkakuje).
   // Neznámou cenu nelze porovnat, takový spoj se kvůli ceně neskrývá.
   const TIE_SALT = Math.random().toString(36).slice(2);
@@ -547,6 +560,8 @@
     if (known && b.price !== a.price) return b.price < a.price;
     if (!known && (a.price != null || b.price != null)) return false;
     if (b.realTransfers !== a.realTransfers) return b.realTransfers < a.realTransfers;
+    // stejná jízdenka za stejnou cenu: radši přímo u dopravce než přes IDOS
+    if ((a.provider === 'IDS') !== (b.provider === 'IDS')) return a.provider === 'IDS';
     return tieRank(b.id) < tieRank(a.id);
   }
 
@@ -608,587 +623,270 @@
   }
 
   // ---- vykreslení ----------------------------------------------------------
+  // Stránka se skládá z několika boxů. Každý se přepíše, jen když se jeho
+  // obsah opravdu změnil – snímky ze serveru chodí i několikrát za sekundu
+  // a uživatel mezitím může klikat, psát nebo číst rozbalený detail.
+  function put(el, html) {
+    if (!el || el.vsHtml === html) return;
+    el.vsHtml = html;
+    const act = el.contains(document.activeElement) ? document.activeElement : null;
+    el.innerHTML = html;
+    if (act && act.dataset && act.dataset.act) {
+      const same = [...el.querySelectorAll(`[data-act="${act.dataset.act}"]`)]
+        .find(x => x.dataset.key === act.dataset.key && (x.type !== 'radio' || x.value === act.value));
+      if (same) same.focus({ preventScroll: true });
+    }
+  }
+
+  const transfersText = n => n ? `${n} ${pl(n, 'přestup', 'přestupy', 'přestupů')}` : 'přímý spoj';
+  const listed = (names, max = 3) => names.length <= max ? names.join(', ').replace(/, ([^,]*)$/, ' a $1')
+    : `${names.slice(0, max).join(', ')} a ${pl(names.length - max, 'jeden další', `${names.length - max} další`, `${names.length - max} dalších`)}`;
+  const dayLabel = iso => { const d = new Date(iso + 'T12:00'); return isNaN(d) ? iso : `${DAYS[d.getDay()]} ${d.getDate()}. ${d.getMonth() + 1}. ${d.getFullYear()}`; };
+
   function render() {
     renderControls();
     renderResults();
   }
 
   function renderControls() {
-    renderHeader();
+    document.querySelectorAll('#cur-seg input').forEach(i => { i.checked = i.value === S.cur; });
     renderQuickBar();
-    renderModes();
-    renderPass();
-    renderAdv();
+    renderSheet();
   }
 
   function renderResults() {
     const list = S.data ? visibleJourneys() : [];
+    $('#main').dataset.state = S.data ? 'results' : 'idle';
+    renderFilters();
     renderResultsHead(list);
+    renderProgress();
     renderCalendar();
-    renderProviders();
     renderProblems();
+    renderHints();
     renderTabs(list);
-    renderChips();
     renderList(list);
     renderEmpty(list);
-    renderDiag();
-    $('#loader').hidden = !S.searching;
+    if (S.sheet === 'sources' || S.sheet === 'settings') renderSheet();
+    $('#submit-btn').textContent = S.searching ? 'Hledám…' : 'Najít spoje';
     $('#submit-btn').disabled = S.searching;
-    $('#submit-btn span').textContent = S.searching ? 'Hledám…' : 'Hledat spojení';
     $('#cancel-btn').hidden = !S.searching;
   }
 
-  function renderHeader() {
-    const dark = document.documentElement.dataset.theme === 'dark'
-      || (!document.documentElement.dataset.theme && matchMedia('(prefers-color-scheme: dark)').matches);
-    $('#theme-btn').innerHTML = icon(dark ? 'sun' : 'moon', 18);
-    document.querySelectorAll('#cur-seg input').forEach(i => { i.checked = i.value === S.cur; });
-  }
-
+  // ---- řádek pod hledáním: rychlý výběr dne a co se má hledat -----------------
   function renderQuickBar() {
-    const box = $('#quick-bar');
-    if (!box) return;
-    const d0 = todayIso(), d1 = addDaysIso(1), d2 = addDaysIso(2), dW = weekendIso();
     const curD = fDate.value, curT = fTime.value;
-    const qBtn = (act, key, label, active) =>
-      `<button type="button" class="quick-chip" data-act="${act}" data-key="${esc(key)}" aria-pressed="${!!active}">${label}</button>`;
-    const dateChips = [
-      qBtn('qdate', d0, 'Dnes', curD === d0),
-      qBtn('qdate', d1, 'Zítra', curD === d1),
-      qBtn('qdate', d2, 'Pozítří', curD === d2),
-      qBtn('qdate', dW, 'Víkend', curD === dW),
-    ].join('');
-    const timeChips = [
-      qBtn('qtime', 'now', 'Teď', false),
-      qBtn('qtime', '08:00', '08:00', curT === '08:00'),
-      qBtn('qtime', '14:00', '14:00', curT === '14:00'),
-    ].join('');
-    const routes = S.routes.length
-      ? `<div class="quick-group"><span class="row-label">Nedávné</span>${S.routes.map((r, i) =>
-          `<span class="recent-pill"><button type="button" class="recent-route" data-act="recent-route" data-key="${i}" title="Hledat ${esc(r.from)} → ${esc(r.to)}">${esc(r.from)} → ${esc(r.to)}</button><button type="button" class="recent-del" data-act="recent-del" data-key="${i}" aria-label="Odebrat trasu">${icon('x', 12)}</button></span>`
-        ).join('')}</div>` : '';
-    box.innerHTML = `<div class="quick-group"><span class="row-label">Rychle</span>${dateChips}</div>`
-      + `<div class="quick-group">${timeChips}</div>${routes}`;
+    const quick = (act, key, label, on) => `<button type="button" class="quick" data-act="${act}" data-key="${key}" aria-pressed="${on}">${label}</button>`;
+    const open = (key, label) => `<button type="button" class="opt" data-act="sheet" data-key="${key}" aria-haspopup="dialog">${label}</button>`;
+    const total = S.meta ? S.meta.providers.length : 0;
+    const ways = S.hacksOn.size + (S.regional ? 1 : 0);
+    put($('#under'), `<div class="under-group" role="group" aria-label="Rychlý výběr dne a času">
+        ${quick('qdate', todayIso(), 'Dnes', curD === todayIso())}${quick('qdate', addDaysIso(1), 'Zítra', curD === addDaysIso(1))}${quick('qdate', addDaysIso(2), 'Pozítří', curD === addDaysIso(2))}${quick('qdate', weekendIso(), 'Víkend', curD === weekendIso())}
+        <span class="under-gap"></span>
+        ${quick('qtime', 'now', 'Teď', false)}${quick('qtime', '08:00', '8:00', curT === '08:00')}${quick('qtime', '14:00', '14:00', curT === '14:00')}
+      </div>
+      <div class="under-group" role="group" aria-label="Co a pro koho hledat">
+        ${open('pax', `${icon('user', 16)}${esc(passengerSummary())}`)}
+        ${open('sources', `${icon('train-front', 16)}${S.providersOn ? `${S.providersOn.size} z ${total} dopravců` : 'Dopravci'}`)}
+        ${open('ways', `${icon('ticket', 16)}${S.connectionsOnly ? 'Bez cen' : `Úspory: ${ways}`}`)}
+        <button type="button" class="opt" data-act="connections-only" aria-pressed="${S.connectionsOnly}" title="Rychlé hledání: jen jízdní řád, bez cen a levnějších kombinací">${icon('clock', 16)}Jen jízdní řád</button>
+      </div>`);
   }
 
-  function renderModes() {
-    const all = S.modes.length === ALL_GROUPS.length;
-    const pill = (key, label, ic, on) => `<button type="button" class="pill" data-act="mode" data-key="${key}" aria-pressed="${on}">${ic ? icon(ic, 16) : ''}${label}</button>`;
-    // Odznak počítá aktivní filtry (včetně regionálních vlaků).
-    const advCount = (S.maxT !== 'any') + S.direct + (S.buffer > 0) + S.onlyPriced + (S.regional ? 1 : 0);
-    $('#modes').innerHTML = `<span class="row-label">Doprava</span>`
-      + pill('all', 'Vše', null, all)
-      + pill('train', 'Vlaky', 'train-front', !all && S.modes.includes('train'))
-      + pill('bus', 'Autobusy', 'bus', !all && S.modes.includes('bus'))
-      + pill('city', 'MHD · tram · metro', 'tram-front', !all && S.modes.includes('city'))
-      + `<span class="vsep"></span>`
-      + `<button type="button" class="pill" data-act="connections-only" aria-pressed="${S.connectionsOnly}" title="Vyhledá jen jízdní řád bez zjišťování cen a bez travel hacků – výrazně rychlejší">${icon('clock', 16)}Pouze spojení (bez cen)</button>`
-      + `<span class="vsep"></span>`
-      + `<button class="btn btn-secondary adv-btn" type="button" data-act="pass" aria-expanded="${S.pass}">${icon('user', 16)}<span>${esc(passengerSummary())}</span>${icon(S.pass ? 'chevron-up' : 'chevron-down', 16)}</button>`
-      + `<button class="btn btn-secondary adv-btn" type="button" data-act="adv" aria-expanded="${S.adv}">${icon('sliders-horizontal', 16)}<span>Pokročilé možnosti</span>`
-      + (advCount ? `<span class="tag tag-accent">${advCount}</span>` : '') + icon(S.adv ? 'chevron-up' : 'chevron-down', 16) + `</button>`
-      + `<button class="btn btn-secondary adv-btn" type="button" data-act="calendar" ${S.calLoading ? 'aria-busy="true"' : ''} title="Porovná nejnižší ceny v okolních dnech (±3 dny) u rychlých dopravců">${icon('bar-chart-2', 16)}<span>${S.calLoading ? 'Kalendář…' : 'Cenový kalendář (±3 dny)'}</span></button>`;
+  // ---- drobné ovládací prvky -------------------------------------------------
+  function seg(name, current, options, label) {
+    return `<div class="seg" role="radiogroup" aria-label="${label}">${options.map(([v, text]) =>
+      `<label><input type="radio" name="${name}" value="${v}" data-act="seg" data-key="${name}" ${String(current) === String(v) ? 'checked' : ''}><span>${text}</span></label>`).join('')}</div>`;
+  }
+  function toggle(act, key, on, label, note = '') {
+    return `<button type="button" class="switch" role="switch" aria-checked="${on}" data-act="${act}" data-key="${esc(key)}"><i class="track"></i><span>${label}${note ? `<small>${note}</small>` : ''}</span></button>`;
+  }
+  const sw = (key, on, label, note) => toggle('switch', key, on, label, note);
+
+  // ---- filtry ----------------------------------------------------------------
+  function activeFilters() {
+    return (S.modes.length !== ALL_GROUPS.length) + (S.maxT !== 'any') + (S.buffer > 0) + S.onlyPriced + (S.off.size > 0);
   }
 
-  function seg(name, current, options) {
-    return `<div class="seg">${options.map(([v, label]) =>
-      `<label class="seg-opt"><input type="radio" name="${name}" value="${v}" data-act="seg" data-key="${name}" ${String(current) === String(v) ? 'checked' : ''}>${label}</label>`).join('')}</div>`;
-  }
-  function sw(key, on, label) {
-    return `<button type="button" class="switch" role="switch" aria-checked="${on}" data-act="switch" data-key="${key}"><span class="track"><span class="knob"></span></span><span>${label}</span></button>`;
-  }
-
-  // Kategorie cestujícího – stejná pravidla jako Passenger.category na serveru.
-  function passengerCategory(p) {
-    const age = Number(p.age);
-    if (age < 6) return 'dítě do 6 let';
-    if (age < 15) return 'dítě 6–14 let';
-    if (age < 18) return 'mladistvý 15–17 let';
-    if (age >= 65) return 'senior 65+';
-    if (p.isic && age < 26) return 'student s ISIC';
-    return 'dospělý';
-  }
-
-  // Předplatné zóny cestujícího pro server: {"PID": "P, 0, B, 1"}.
-  function passesFor(i) {
-    const out = {};
-    S.passes.filter(e => (e.pax === 'all' || e.pax === i) && e.zones.trim()).forEach(e => {
-      out[e.system] = out[e.system] ? `${out[e.system]}, ${e.zones}` : e.zones;
-    });
-    return out;
-  }
-  const activePasses = () => S.passes.filter(e => e.zones.trim() && (e.pax === 'all' || e.pax < S.pax.length));
-
-  function passengerSummary() {
-    const extra = activePasses().length ? ` · předplatné ${[...new Set(activePasses().map(e => e.system))].join(', ')}` : '';
-    return passengerSummaryBase() + extra;
+  function renderFilters() {
+    if (!S.data) { put($('#filters'), ''); return; }
+    const n = activeFilters();
+    const mode = (key, label, ic) => `<button type="button" class="mode ${key}" data-act="mode" data-key="${key}" aria-pressed="${S.modes.includes(key)}">${icon(ic, 18)}<span>${label}</span></button>`;
+    // Dopravci z výsledků a jejich nejnižší cena
+    const carriers = new Map();
+    getEnriched().forEach(j => j.carriers.forEach(name => {
+      const c = carriers.get(name) || { price: Infinity, count: 0 };
+      c.count++;
+      if (j.carriers.length === 1) c.price = Math.min(c.price, priceKey(j));
+      carriers.set(name, c);
+    }));
+    const rows = [...carriers].sort((a, b) => a[1].price - b[1].price || a[0].localeCompare(b[0], 'cs')).map(([name, c]) =>
+      `<button type="button" class="carrier" role="switch" aria-checked="${!S.off.has(name)}" data-act="carrier" data-key="${esc(name)}"><i class="tick">${icon('check', 13)}</i><span>${esc(name)}</span><em>${isFinite(c.price) ? `od ${money(c.price)}` : ''}</em></button>`).join('');
+    put($('#filters'), `<button type="button" class="filters-toggle" data-act="filters" aria-expanded="${S.filtersOpen}">${icon('sliders-horizontal', 17)}Filtry${n ? ` (${n})` : ''}${icon(S.filtersOpen ? 'chevron-up' : 'chevron-down', 17)}</button>
+      <div class="filters-body" ${S.filtersOpen ? 'data-open' : ''}>
+        <section><h2>Čím se jede</h2><div class="modes">${mode('train', 'Vlak', 'train-front')}${mode('bus', 'Autobus', 'bus')}${mode('city', 'MHD', 'tram-front')}</div></section>
+        <section><h2>Přestupy</h2>${seg('maxT', S.maxT, [['any', 'Libovolně'], ['0', 'Žádný'], ['1', 'Do 1'], ['2', 'Do 2']], 'Počet přestupů')}
+          <h3>Na přestup aspoň</h3>${seg('buffer', S.buffer, [[0, 'Cokoliv'], [3, '3 min'], [5, '5 min'], [10, '10 min']], 'Nejkratší čas na přestup')}</section>
+        <section><h2>Co skrýt</h2>
+          ${connectionsOnlyOn() ? '' : sw('onlyPriced', S.onlyPriced, 'Spoje bez ceny')}
+          ${connectionsOnlyOn() ? '' : sw('pareto', S.pareto, 'Dražší a zároveň pomalejší')}
+          ${sw('sameDep', S.sameDep, 'Horší ze stejného odjezdu')}</section>
+        ${rows ? `<section><h2>Dopravci</h2><div class="carriers">${rows}</div></section>` : ''}
+        ${n ? '<button type="button" class="btn" data-act="reset">Zrušit filtry</button>' : ''}
+      </div>`);
   }
 
-  function passengerSummaryBase() {
-    if (S.pax.length === 1) {
-      const p = S.pax[0];
-      const parts = [`${p.age} let`, passengerCategory(p)];
-      if (p.skFree) parts.push('SK zdarma');
-      if (p.dTicket) parts.push('D-Ticket');
-      return parts.join(' · ');
-    }
-    const counts = new Map();
-    S.pax.forEach(p => { const c = passengerCategory(p); counts.set(c, (counts.get(c) || 0) + 1); });
-    const n = S.pax.length;
-    const extras = [];
-    if (S.pax.some(p => p.skFree)) extras.push('SK zdarma');
-    if (S.pax.some(p => p.dTicket)) extras.push('D-Ticket');
-    return `${n} ${n < 5 ? 'cestující' : 'cestujících'} · ` + [...counts].map(([c, k]) => (k > 1 ? `${k}× ` : '') + c).join(', ')
-      + (extras.length ? ` · ${extras.join(', ')}` : '');
+  // ---- hlavička výsledků --------------------------------------------------------
+  function recentRoutes() {
+    return S.routes.map((r, i) => `<li><button type="button" class="route" data-act="recent-route" data-key="${i}"><span>${esc(r.from)}</span>${icon('arrow-right', 16)}<span>${esc(r.to)}</span></button><button type="button" class="x" data-act="recent-del" data-key="${i}" aria-label="Odebrat trasu ${esc(r.from)} – ${esc(r.to)}">${icon('x', 15)}</button></li>`).join('');
   }
 
-  function paxSwitch(act, i, on, label) {
-    return `<button type="button" class="switch" role="switch" aria-checked="${on}" data-act="${act}" data-key="${i}"><span class="track"><span class="knob"></span></span><span>${label}</span></button>`;
-  }
-
-  function renderPass() {
-    const box = $('#pass');
-    if (!S.pass) { box.innerHTML = ''; return; }
-    const isicNote = S.pax.some(p => p.isic && Number(p.age) >= 26)
-      ? '<span class="adv-hint warn">ISIC dává slevu jen do 26 let – ceny budou pro dospělého.</span>' : '';
-    const skNote = S.pax.some(p => p.skFree) && S.providersOn && !S.providersOn.has('ZSSK')
-      ? '<span class="adv-hint warn">Bezplatnou přepravu uplatní jen ZSSK – zapněte ji ve Zdrojích dat.</span>' : '';
-    const rows = S.pax.map((p, i) => `<div class="pax-row">
-        <span class="pax-n">${i + 1}.</span>
-        <label class="adv-age"><input type="number" min="0" max="120" value="${esc(p.age)}" data-act="age" data-key="${i}" aria-label="Věk cestujícího ${i + 1}"> let</label>
-        <span class="pax-cat">${esc(passengerCategory(p))}</span>
-        ${paxSwitch('pax-isic', i, p.isic, 'ISIC')}
-        ${paxSwitch('pax-sk', i, p.skFree, 'SK 100%')}
-        ${paxSwitch('pax-dt', i, p.dTicket, 'Deutschlandticket')}
-        ${S.pax.length > 1 ? `<button type="button" class="btn btn-ghost pax-del" data-act="pax-del" data-key="${i}" aria-label="Odebrat cestujícího ${i + 1}">${icon('x', 16)}</button>` : ''}
-      </div>`).join('');
-    box.innerHTML = `<div class="adv-grid">
-      <div class="adv-cell pax-cell"><span class="adv-title">Cestující</span>
-        ${rows}
-        ${S.pax.length < MAX_PAX ? `<button type="button" class="btn btn-secondary pax-add" data-act="pax-add">${icon('plus', 16)}<span>Přidat cestujícího</span></button>` : ''}
-        <span class="adv-hint">Podle věku dopravci volí tarif: dítě, mladistvý, junior/student, dospělý, senior. Cena je za celou skupinu.</span>${isicNote}${skNote}</div>
-      <div class="adv-cell"><span class="adv-title">Slevy</span>
-        <span class="adv-hint"><strong>ISIC</strong> – studentské jízdné do 26 let: RegioJet Student 18–25, ČD Junior se žákovským průkazem, FlixBus a OneTicket student, ZSSK karta ISIC, studentské jízdné integrovaných systémů.</span>
-        <span class="adv-hint"><strong>SK 100%</strong> – bezplatná přeprava ve vlacích ZSSK pro registrované žáky a studenty do 26 let a seniory 62+. Ostatní dopravci ji neznají.</span>
-        <span class="adv-hint"><strong>Deutschlandticket</strong> – předplatné na regionální vlaky, autobusy a MHD v Německu: DB počítá cenu jen za dálkové úseky, hack Síťové jízdenky nabídne cestu přes Německo regionálními vlaky bez další jízdenky.</span>
-        <span class="adv-hint">ZSSK a ÖBB umí cenu jen pro jednoho cestujícího; ÖBB vždy pro dospělého bez slevy.</span></div>
-    </div>`;
-  }
-
-  function renderAdv() {
-    const box = $('#adv');
-    if (!S.adv) { box.innerHTML = ''; return; }
-    const hacks = (S.meta ? S.meta.hacks : []).map(h => sw('hack:' + h.name, S.hacksOn.has(h.name), esc(h.label))).join('');
-    box.innerHTML = `<div class="adv-grid">
-      <div class="adv-cell"><span class="adv-title">Maximální počet přestupů</span>${seg('maxT', S.maxT, [['any', 'Libovolně'], ['0', '0'], ['1', '1'], ['2', '2']])}</div>
-      <div class="adv-cell"><span class="adv-title">Pouze přímá spojení</span>${sw('direct', S.direct, S.direct ? 'Zapnuto' : 'Vypnuto')}</div>
-      <div class="adv-cell"><span class="adv-title">Minimální čas na přestup</span>${seg('buffer', S.buffer, [[0, 'Standardní'], [3, '+3 min'], [5, '+5 min'], [10, '+10 min']])}<span class="adv-hint">Skryje spojení s kratším přestupem.</span></div>
-      <div class="adv-cell"><span class="adv-title">Travel hacky</span>${hacks || '<span class="adv-hint">Žádné nejsou k dispozici.</span>'}
-        <span class="adv-hint">Hledají levnější kombinace jízdenek; platí od příštího hledání.</span></div>
-      <div class="adv-cell pax-cell"><span class="adv-title">Zobrazení</span>
-        ${sw('onlyPriced', S.onlyPriced, 'Jen spoje se známou cenou')}
-        ${sw('sameDep', S.sameDep, 'Stejný odjezd: skrýt pozdější a dražší')}
-        ${sw('pareto', S.pareto, 'Skrýt dražší i pomalejší')}</div>
-      <div class="adv-cell pax-cell"><span class="adv-title">Jen regionální vlaky</span>${sw('regional', S.regional, S.regional ? 'Zapnuto' : 'Vypnuto')}
-        <span class="adv-hint">V Německu a Rakousku jen vlaky, ve kterých platí Deutschlandticket, Einfach-Raus-Ticket a zemské jízdenky (RE, RB, S, REX, R, CJX …) – bez ICE, IC, EC, railjetů a nočních vlaků. Platí od příštího hledání.</span></div>
-      ${renderPassesCell()}
-    </div>`;
-  }
-
-  function renderPassesCell() {
-    const systems = S.meta && S.meta.idsSystems ? S.meta.idsSystems : [];
-    if (!systems.length) return '';
-    const example = name => (systems.find(x => x.name === name) || {}).example || '';
-    const opt = (value, label, on) => `<option value="${esc(value)}"${on ? ' selected' : ''}>${esc(label)}</option>`;
-    const rows = S.passes.map((e, i) => {
-      const who = S.pax.length > 1
-        ? `<select data-act="pass-pax" data-key="${i}" aria-label="Komu předplatné patří">${opt('all', 'všichni', e.pax === 'all')}${S.pax.map((p, k) => opt(k, `${k + 1}. cestující (${p.age} let)`, e.pax === k)).join('')}</select>` : '';
-      return `<div class="pax-row">
-        ${who}
-        <select data-act="pass-sys" data-key="${i}" aria-label="Integrovaný systém">${systems.map(x => opt(x.name, x.name, x.name === e.system)).join('')}</select>
-        <label class="pass-zones">zóny <input type="text" value="${esc(e.zones)}" placeholder="např. ${esc(example(e.system))}" data-act="pass-zones" data-key="${i}" aria-label="Předplacené zóny (oddělte čárkou, * = celá síť)" autocomplete="off"></label>
-        <button type="button" class="btn btn-ghost pax-del" data-act="pass-del" data-key="${i}" aria-label="Odebrat předplatné">${icon('x', 16)}</button>
-      </div>`;
-    }).join('');
-    return `<div class="adv-cell wide-cell"><span class="adv-title">Předplatné jízdenky IDS</span>
-      ${rows}
-      <button type="button" class="btn btn-secondary pax-add" data-act="pass-add">${icon('plus', 16)}<span>Přidat předplatné</span></button>
-      <span class="adv-hint">Zóny, na které máte časovou jízdenku (kupón). Jízdenky IDS pak počítají jen s doplatkem za zóny mimo ni – uvnitř předplatného je cesta zdarma. Více zón oddělte čárkou, <strong>*</strong> = celá síť. Kód zóny vidíte v našeptávači u zastávky (např. „IDS JMK · zóny 100, 101“).</span></div>`;
-  }
+  const TIPS = [['Praha', 'Vídeň'], ['Brno', 'Mnichov'], ['Ostrava', 'Krakov'], ['Praha', 'Amsterdam']];
 
   function renderResultsHead(list) {
     const head = $('#results-head');
     if (!S.data) {
-      head.innerHTML = `<h2>Kam to bude?</h2><div class="meta">Zadejte trasu a čas – hledám u všech vybraných dopravců najednou a výsledky ukazuji, jak přicházejí. Tip: klávesou <strong>Ctrl+Enter</strong> spustíte hledání kdykoliv.</div>`;
+      const countries = S.meta ? new Set(S.meta.providers.flatMap(p => p.countries || [])).size : 0;
+      put(head, `${S.routes.length ? `<section class="recent"><h2>Naposledy jste hledali</h2><ul>${recentRoutes()}</ul></section>` : `<section class="recent"><h2>Zkuste třeba</h2><ul>${TIPS.map((t, i) => `<li><button type="button" class="route" data-act="tip" data-key="${i}"><span>${t[0]}</span>${icon('arrow-right', 16)}<span>${t[1]}</span></button></li>`).join('')}</ul></section>`}
+        <section class="intro"><h2>Jedno hledání, všichni dopravci</h2>
+          <p>Zeptám se najednou ${S.meta ? `${S.providersOn.size} dopravců a prodejců${countries > 1 ? ` z ${countries} zemí` : ''}` : 'všech zapnutých dopravců'}. Spoje se ukazují hned, jak přicházejí, a ceny se doplňují za běhu.</p>
+          <p>Potom zkusím cestu poskládat levněji: rozdělit jízdenku, přestoupit jinde nebo použít jízdenku kraje.</p></section>`);
       return;
     }
-    const q = S.data.query;
-    const d = new Date(dayOf(q.departure) + 'T12:00');
-    const dateT = isNaN(d) ? '' : `${DAYS[d.getDay()]} ${d.getDate()}. ${d.getMonth() + 1}. ${d.getFullYear()}`;
-    const n = list.length, total = S.data.journeys.length;
-    const hidden = total - n;
-    head.innerHTML = `<h2>${esc(q.from)} → ${esc(q.to)}</h2>
-      <div class="meta">${dateT} · odjezd od ${hhmm(q.departure)}${q.connectionsOnly ? ' · <strong>pouze spojení (bez cen)</strong>' : ''} · ${n} ${pl(n, 'spojení', 'spojení', 'spojení')}${hidden > 0 ? ` (${hidden} skryto filtry)` : ''}${S.searching ? ' · hledám dál…' : ''}`
-      + ` · <button type="button" class="link-btn" data-act="calendar" title="Srovnat nejnižší ceny v okolních dnech (±3 dny)">${icon('bar-chart-2', 13)} okolní dny (±3)</button>`
-      + `${S.sid ? ` · <button type="button" class="link-btn" data-act="diag-download" title="Textový soubor se vším o tomto hledání – pošlete ho místo snímků obrazovky">${icon('download', 13)} diagnostika (.txt)</button>` : ''}</div>`;
+    const q = S.data.query, day = dayOf(q.departure);
+    const n = list.length, hidden = S.data.journeys.length - n;
+    put(head, `<div class="head"><h2>${esc(q.from)} – ${esc(q.to)}</h2>
+      <div class="head-day"><button type="button" class="x" data-act="day" data-key="-1" aria-label="O den dříve" ${day <= todayIso() ? 'disabled' : ''}>${icon('chevron-down', 18, 'left')}</button>
+        <span>${esc(dayLabel(day))}, od ${hhmm(q.departure)}</span>
+        <button type="button" class="x" data-act="day" data-key="1" aria-label="O den později">${icon('chevron-down', 18, 'right')}</button>
+        <button type="button" class="btn" data-act="calendar" ${S.calLoading ? 'aria-busy="true"' : ''}>${icon('bar-chart-2', 16)}Ceny v okolních dnech</button></div>
+      <p class="head-count">${n} ${pl(n, 'spoj', 'spoje', 'spojů')}${hidden > 0 ? `, ${hidden} ${pl(hidden, 'skrytý', 'skryté', 'skrytých')} filtrem <button type="button" class="link" data-act="reset-all">Ukázat všechny</button>` : ''}</p></div>`);
   }
 
-  const WD_SHORT = ['po', 'út', 'st', 'čt', 'pá', 'so', 'ne'];
-
-  function renderCalendar() {
-    const box = $('#calendar');
-    if (!box) return;
-    if (!S.calData && !S.calLoading && !S.calError) { box.innerHTML = ''; return; }
-    const data = S.calData || { query: { from: fFrom.value.trim(), to: fTo.value.trim(), date: fDate.value }, providers: [], days: [] };
-    const q = data.query || {};
-    const days = data.days || [];
-    const priced = days.filter(d => d.price != null);
-    const minP = priced.length ? Math.min(...priced.map(d => d.price)) : null;
-    const maxP = priced.length ? Math.max(...priced.map(d => d.price)) : null;
-    const selectedDate = fDate.value || q.date;
-    const selDay = days.find(d => d.date === selectedDate);
-    const selPrice = selDay && selDay.price != null ? selDay.price : null;
-    const doneCount = days.filter(d => d.status !== 'pending' && d.status !== 'running').length;
-    const provInfo = data.providers && data.providers.length
-      ? `Rychlé zdroje s cenami (${data.providers.length}): ${data.providers.slice(0, 6).join(', ')}${data.providers.length > 6 ? '…' : ''}`
-      : 'Rychlé zdroje s cenami';
-
-    const bars = days.map(d => {
-      const dtObj = new Date(d.date + 'T12:00');
-      const wd = WD_SHORT[d.weekday] || '';
-      const dtLabel = isNaN(dtObj) ? d.date : `${dtObj.getDate()}. ${dtObj.getMonth() + 1}.`;
-      const weekend = d.weekday >= 5;
-      const isSelected = d.date === selectedDate;
-      const isBest = minP != null && d.price != null && Math.abs(d.price - minP) < 0.5;
-      const busy = d.status === 'pending' || d.status === 'running';
-      let barPct = 0;
-      if (d.price != null && maxP != null) {
-        barPct = maxP > minP ? Math.round(24 + ((d.price - minP) / (maxP - minP)) * 76) : 58;
-      }
-      const sub = busy
-        ? (d.status === 'running' ? 'hledám…' : 'čeká…')
-        : (d.price != null ? `${d.provider}${d.departure ? ' · ' + hhmm(d.departure) : ''}` : 'bez cen');
-      const cls = ['cal-day', weekend ? 'weekend' : '', isSelected ? 'selected' : '', isBest ? 'best' : ''].filter(Boolean).join(' ');
-      return `<button type="button" class="${cls}" data-act="cal-pick" data-key="${esc(d.date)}" title="Hledat spojení na ${esc(wd)} ${esc(dtLabel)}">
-        <div class="cal-top"><span class="cal-wd">${esc(wd)}</span><span class="cal-dt">${esc(dtLabel)}</span></div>
-        <div class="cal-bar-wrap">${busy ? '<div class="cal-bar loading"></div>' : (d.price != null ? `<div class="cal-bar" style="height:${barPct}%"></div>` : '')}</div>
-        <div>
-          <div class="cal-price ${d.price == null ? 'empty' : ''}">${busy ? '…' : (d.price != null ? esc(money(d.price)) : '—')}</div>
-          ${isBest && priced.length > 1 ? `<div class="cal-badge">${icon('star', 11)}Nejlevnější</div>` : ''}
-          <div class="cal-sub">${esc(sub)}</div>
-        </div>
-      </button>`;
-    }).join('');
-
-    let foot = '';
-    if (minP != null) {
-      const bestDay = priced.find(d => Math.abs(d.price - minP) < 0.5);
-      const bObj = new Date(bestDay.date + 'T12:00');
-      const bLabel = `${WD_SHORT[bestDay.weekday] || ''} ${bObj.getDate()}. ${bObj.getMonth() + 1}.`;
-      const saving = selPrice != null && selPrice - minP >= 1 ? ` · ušetříte <strong>${esc(money(selPrice - minP))}</strong> oproti zvolenému dni` : '';
-      foot = `<div class="cal-foot"><span>Nejlevnější den: <strong>${esc(bLabel)} od ${esc(money(minP))}</strong> (${esc(bestDay.provider)})${saving}</span><span class="muted">Kliknutím na den načtete všechny spoje.</span></div>`;
-    } else if (!S.calLoading && !S.calError && days.length) {
-      foot = `<div class="cal-foot"><span class="muted">Rychlé zdroje pro tuto trasu nevrátily ceny. Zkuste plné hledání (včetně ČD / IDS / hacků).</span></div>`;
-    }
-
-    box.innerHTML = `<section class="cal-box" aria-label="Cenový kalendář">
-      <div class="cal-head">
-        <div class="cal-title">
-          <h3>${icon('bar-chart-2', 18)}Cenový kalendář: ${esc(q.from || '')} → ${esc(q.to || '')}</h3>
-          <div class="cal-meta">${esc(provInfo)}${S.calLoading ? ` · hotovo ${doneCount}/${days.length || 7}…` : ''}</div>
-        </div>
-        <div class="cal-actions">
-          ${S.calLoading ? `<button type="button" class="btn btn-secondary" data-act="cal-cancel">Zrušit</button>` : `<button type="button" class="btn btn-ghost" data-act="calendar" title="Obnovit cenový kalendář">${icon('rotate-ccw', 14)}Obnovit</button>`}
-          <button type="button" class="btn btn-ghost" data-act="cal-close" aria-label="Zavřít cenový kalendář">${icon('x', 16)}</button>
-        </div>
-      </div>
-      ${S.calError ? `<div class="cal-err">${esc(S.calError)}</div>` : ''}
-      ${S.calLoading ? '<div class="loader"><div></div></div>' : ''}
-      ${bars ? `<div class="cal-bars">${bars}</div>` : ''}
-      ${foot}
-    </section>`;
-  }
-
+  // ---- průběh: kdo už odpověděl ----------------------------------------------
   function providerStatus(name) {
-    const st = S.data && S.data.providers.find(p => p.name === name);
-    return st || null;
+    return (S.data && S.data.providers.find(p => p.name === name)) || null;
   }
 
-  function renderProviders() {
-    if (!S.meta) { $('#providers').innerHTML = ''; return; }
-    const dotColor = st => ({
-      ok: 'var(--color-text)', running: 'var(--color-accent)', error: 'var(--color-accent)', blocked: 'var(--color-accent-700)',
-      empty: 'var(--color-neutral-500)', off: 'var(--color-neutral-400)',
-    })[st] || 'var(--color-neutral-400)';
-    const chip = p => {
-      const on = S.providersOn.has(p.name);
-      const st = providerStatus(p.name);
-      const status = st ? st.status : (on ? 'idle' : 'off');
-      let detail = st ? st.detail : (on ? 'připraveno' : 'vypnuto');
-      if (st && st.status === 'error') detail = 'chyba';
-      const notes = [];
-      if (p.browser) notes.push(S.meta.playwright ? 'prohlížeč' : 'chybí prohlížeč');
-      if (!p.prices) notes.push('bez cen');
-      const symbol = st && (st.status === 'error' || st.status === 'blocked') ? icon('triangle-alert', 12) : `<span class="dot ${status === 'running' ? 'running' : ''}" style="background:${dotColor(status)}"></span>`;
-      return `<button type="button" class="prov" data-act="provider" data-key="${esc(p.name)}" aria-pressed="${on}" title="${esc(p.label)}">${symbol}<strong>${esc(p.name)}</strong>${esc(detail)}${notes.length ? `<span class="note">· ${notes.join(' · ')}</span>` : ''}</button>`;
-    };
-
-    const total = S.meta.providers.length;
-    const enabled = S.providersOn.size;
-    let summary = `${enabled}/${total} zapnuto`;
-    let liveStrip = '';
-    if (S.data && S.data.providers) {
-      const sts = S.data.providers;
-      const running = sts.filter(s => s.status === 'running').length;
-      const ok = sts.filter(s => s.status === 'ok').length;
-      const failed = sts.filter(s => s.status === 'error' || s.status === 'blocked').length;
-      const parts = [`${enabled}/${total} zapnuto`];
-      if (ok) parts.push(`${ok} s výsledky`);
-      if (running) parts.push(`${running} běží…`);
-      if (failed) parts.push(`${failed} ${pl(failed, 'chyba', 'chyby', 'chyb')}`);
-      summary = parts.join(' · ');
-      if (!S.provOpen) {
-        const byName = new Map(S.meta.providers.map(p => [p.name, p]));
-        const interesting = sts
-          .filter(s => s.status === 'running' || s.status === 'ok' || s.status === 'error' || s.status === 'blocked')
-          .map(s => byName.get(s.name))
-          .filter(Boolean);
-        if (interesting.length) {
-          liveStrip = `<div class="prov-live">${interesting.map(chip).join('')}</div>`;
-        }
-      }
-    }
-
-    let groups = '';
-    if (S.provOpen) {
-      // Dopravci po oblastech; klik na název oblasti zapne/vypne celou skupinu.
-      const regions = S.meta.regions || [{ key: '', label: '' }];
-      groups = regions.map(r => {
-        const list = S.meta.providers.filter(p => (p.region || '') === r.key);
-        if (!list.length) return '';
-        const onCount = list.filter(p => S.providersOn.has(p.name)).length;
-        const state = onCount === list.length ? 'true' : onCount ? 'mixed' : 'false';
-        return `<div class="prov-group" role="group" aria-label="${esc(r.label)}"><button type="button" class="prov-region" data-act="prov-region" data-key="${esc(r.key)}" aria-pressed="${state}" title="${state === 'true' ? 'Vypnout' : 'Zapnout'} všechny dopravce: ${esc(r.label)}">${esc(r.label)}<span class="count">${onCount}/${list.length}</span></button><div class="prov-chips">${list.map(chip).join('')}</div></div>`;
-      }).join('');
-    }
-    $('#providers').innerHTML = `<div class="prov-head">
-      <div class="prov-head-left">
-        <span class="row-label">Zdroje dat</span>
-        <span class="prov-summary">${esc(summary)}</span>
-        <button type="button" class="prov-toggle" data-act="prov-toggle" aria-expanded="${S.provOpen}">${S.provOpen ? 'Skrýt zdroje' : 'Upravit zdroje'}${icon(S.provOpen ? 'chevron-up' : 'chevron-down', 13)}</button>
-      </div>
-      ${S.provOpen ? '<span class="prov-links"><button class="btn btn-ghost" type="button" data-act="prov-fast">rychlé</button><button class="btn btn-ghost" type="button" data-act="prov-all">vše</button></span>' : ''}
-    </div>${liveStrip}${groups}`;
-  }
-
-  // Diagnostika: jaká verze serveru běží, které zdroje zná a jak dopadlo hledání.
-  function diagText() {
-    const lines = [];
-    const m = S.meta;
-    if (!m) return 'Nastavení ze serveru se nenačetlo – server neběží nebo neodpovídá.';
-    const v = m.version || {};
-    lines.push(v.fingerprint
-      ? `Verze serveru: větev ${v.branch || '?'}, commit ${v.commit || '?'}, otisk ${v.fingerprint}, spuštěn ${v.started || '?'}`
-      : 'Verze serveru: neznámá – běží starší verze programu (před přidáním diagnostiky). Zavřete všechna okna aplikace a spusťte ji znovu.');
-    if (S.staleServer) lines.push('POZOR: server byl mezitím vyměněn za jinou verzi – obnovte stránku (F5).');
-    if (v.log) lines.push(`Záznam serveru: ${v.log}`);
-    const names = m.providers.map(p => p.name);
-    lines.push(`Zdroje, které server zná: ${names.join(', ')}`);
-    const on = S.providersOn ? [...S.providersOn] : [];
-    lines.push(`Zapnuté zdroje: ${on.join(', ') || '–'}`);
-    const off = names.filter(n => !on.includes(n));
-    if (off.length) lines.push(`Vypnuté zdroje: ${off.join(', ')} (zapnete kliknutím na čip v řádku „Zdroje dat“)`);
-    lines.push(`Zapnuté hacky: ${S.hacksOn ? [...S.hacksOn].join(', ') || '–' : '–'}`);
-    const errors = Object.entries(m.loadErrors || {});
-    lines.push(errors.length ? `Moduly, které se nenačetly:\n${errors.map(([k, e]) => `  ${k}: ${e}`).join('\n')}` : 'Všechny moduly se načetly.');
-    lines.push(`Prohlížeč pro ČD/ZSSK (Playwright): ${m.playwright ? 'ano' : 'ne'}`);
-    if (S.data) {
-      const q = S.data.query || {};
-      lines.push('', `Poslední hledání: ${q.from} → ${q.to}, ${q.departure}${S.data.done ? '' : ' (běží)'}`);
-      for (const p of S.data.providers || []) {
-        lines.push(`  ${p.name}: ${p.status}${p.detail ? ` – ${p.detail}` : ''}${p.elapsed != null ? ` (${p.elapsed} s)` : ''}`);
-      }
-      for (const p of S.data.problems || []) lines.push(`  ! ${p.provider}: ${p.message}${p.raw ? ` [${p.raw}]` : ''}`);
-      lines.push(`  Spojení ze serveru: ${(S.data.journeys || []).length}`);
-      if ((S.data.trace || []).length) {
-        lines.push('', 'Jak program přemýšlel (lomy jízdenek, dotazy na dopravce):');
-        for (const t of S.data.trace) lines.push(`  ${t}`);
-      }
-    }
-    if (S.clientError) lines.push(`Chyba v prohlížeči: ${S.clientError}`);
-    return lines.join('\n');
-  }
-
-  // Stav rozhraní pro diagnostický soubor (filtry, skryté spoje, chyby v prohlížeči).
-  function uiSummary() {
-    const total = S.data ? S.data.journeys.length : 0;
-    const lines = [
-      `Zobrazeno ${visibleJourneys().length} z ${total} spojení, řazení ${S.sort}, měna ${S.cur}`,
-      `Filtry: druhy ${[...S.modes].join(', ') || '–'}, přestupy ${S.maxT}, jen přímé ${S.direct ? 'ano' : 'ne'}, rezerva +${S.buffer} min, pouze spojení (bez cen) ${S.connectionsOnly ? 'ano' : 'ne'}, jen s cenou ${S.onlyPriced ? 'ano' : 'ne'}, regionální ${S.regional ? 'ano' : 'ne'}, skrýt dražší i pomalejší ${S.pareto ? 'ano' : 'ne'}, skrýt horší se stejným odjezdem ${S.sameDep ? 'ano' : 'ne'}`,
-      `Skrytí dopravci: ${[...S.off].join(', ') || '–'}`,
-      `Zapnuté zdroje v prohlížeči: ${S.providersOn ? [...S.providersOn].join(', ') : '–'}`,
-      `Prohlížeč: ${navigator.userAgent}`,
-    ];
-    if (S.staleServer) lines.push('POZOR: server byl mezitím vyměněn za jinou verzi.');
-    if (S.clientError) lines.push(`Chyba v prohlížeči: ${S.clientError}`);
-    return lines.join('\n');
-  }
-
-  function downloadDiag() {
-    if (!S.sid) { toast('Nejdřív něco vyhledejte.'); return; }
-    const a = document.createElement('a');
-    a.href = `/api/search/${S.sid}/diagnostics.txt?ui=${encodeURIComponent(uiSummary())}`;
-    a.download = '';
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-  }
-
-  function renderDiag() {
-    const body = $('#diag-body');
-    if (!body || !$('#diag').open) return;
-    body.innerHTML = `<pre>${esc(diagText())}</pre><button class="btn btn-ghost" type="button" data-act="diag-copy">kopírovat</button>${S.sid ? '<button class="btn btn-ghost" type="button" data-act="diag-download">stáhnout celou diagnostiku hledání (.txt)</button>' : ''}`;
-  }
-
-  async function renderMcp() {
-    const box = $('#mcp-box');
-    const body = $('#mcp-body');
-    if (!box || !body || !box.open) return;
-    if (!S.mcpConfig) {
-      body.innerHTML = '<p class="muted">Načítám konfiguraci MCP serveru…</p>';
-      try {
-        const res = await fetch('/api/mcp-config');
-        S.mcpConfig = await res.json();
-      } catch (e) {
-        body.innerHTML = '<p class="muted">Konfiguraci MCP serveru se nepodařilo načíst.</p>';
-        return;
-      }
-    }
-    const cfg = S.mcpConfig;
-    const stdioJson = JSON.stringify(cfg.stdio, null, 2);
-    const httpJson = JSON.stringify({ mcpServers: cfg.http.mcpServers }, null, 2);
-    body.innerHTML = `<p class="muted" style="margin:10px 0 6px">Připojte Vyhledávač spojů do <strong>Claude Desktop</strong> (<code>claude_desktop_config.json</code>) nebo <strong>Antigravity</strong> (<code>mcp_config.json</code>). K dispozici jsou nástroje <code>search_connections</code>, <code>search_timetable</code> (rychlé spojení bez cen), <code>search_stations</code>, <code>price_calendar</code> a <code>list_providers</code>.</p>
-      <div class="sec-title" style="margin:12px 0 4px">Claude Desktop / Antigravity (stdio – doporučeno)</div>
-      <pre>${esc(stdioJson)}</pre>
-      <button class="btn btn-ghost" type="button" data-act="mcp-copy" data-key="stdio">kopírovat JSON</button>
-      <div class="sec-title" style="margin:14px 0 4px">Claude Code (příkazová řádka)</div>
-      <pre>${esc(cfg.claudeCodeCommand)}</pre>
-      <button class="btn btn-ghost" type="button" data-act="mcp-copy" data-key="claudeCode">kopírovat příkaz</button>
-      <div class="sec-title" style="margin:14px 0 4px">Volitelně: Streamable HTTP server</div>
-      <pre>${esc(cfg.http.startCommand + '\n\n' + httpJson)}</pre>
-      <button class="btn btn-ghost" type="button" data-act="mcp-copy" data-key="http">kopírovat HTTP JSON</button>`;
+  function renderProgress() {
+    if (!S.data) { put($('#progress'), ''); return; }
+    const all = S.data.providers, waiting = all.filter(p => p.status === 'running').map(p => p.name);
+    const done = all.length - waiting.length, ok = all.filter(p => p.status === 'ok').length;
+    const cached = all.filter(p => p.cached).length;
+    let text;
+    if (S.searching && waiting.length) text = `Odpovědělo ${done} z ${all.length}. Čekám na ${listed(waiting)}.`;
+    else if (S.searching) text = `Všichni odpověděli. Zkouším cestu poskládat levněji${S.data.hacks && S.data.hacks.total ? ` (${S.data.hacks.done} z ${S.data.hacks.total} způsobů hotovo)` : ''}.`;
+    else text = `${ok} z ${all.length} dopravců ${pl(ok, 'má', 'mají', 'má')} na téhle trase spoje.${cached ? ` Odpovědi z poslední hodiny jsem použil znovu (${cached}).` : ''}`;
+    put($('#progress'), `<div class="progress ${S.searching ? 'on' : ''}">
+      ${S.searching ? `<div class="bar-track ${waiting.length ? '' : 'busy'}" role="progressbar" aria-label="Průběh hledání" aria-valuemin="0" aria-valuemax="${all.length}" aria-valuenow="${done}"><i style="inline-size:${all.length ? Math.round(done / all.length * 100) : 0}%"></i></div>` : ''}
+      <p>${esc(text)} <button type="button" class="link" data-act="sheet" data-key="sources">Kdo jak odpověděl</button>${!S.searching && cached ? ' <button type="button" class="link" data-act="refresh">Zjistit ceny znovu</button>' : ''}</p></div>`);
   }
 
   function renderProblems() {
-    const box = $('#problems');
     const raw = [...(S.data ? S.data.problems : [])];
-    if (S.clientError) raw.unshift({ provider: 'Aplikace', message: S.clientError, kind: 'error' });
-    if (!raw.length) { box.innerHTML = ''; return; }
-    const hasResults = S.data && S.data.journeys.length > 0;
-    const notServed = raw.filter(p => p.kind === 'not_served');
-    const others = raw.filter(p => p.kind !== 'not_served');
-    // Pokud výsledky máme, „nejezdí tam“ u desítek zahraničních dopravců nemá
-    // zaplavovat box s chybami – sloučíme je na jeden tichý řádek, nebo skryjeme.
-    let items;
-    if (hasResults && notServed.length > 0) {
-      if (!others.length) { box.innerHTML = ''; return; }
-      items = [...others];
-      if (notServed.length === 1) {
-        items.push(notServed[0]);
-      } else {
-        const names = [...new Set(notServed.map(p => p.provider))].join(', ');
-        items.push({ provider: `Mimo trasu (${notServed.length})`, message: `${names} tuto trasu neobsluhují.`, kind: 'not_served' });
-      }
-    } else {
-      items = raw;
-    }
-    const ic = { error: 'triangle-alert', blocked: 'ban', soft: 'info', not_served: 'circle-slash' };
-    box.innerHTML = `<div class="problems"><h3>Co se nepovedlo</h3>${items.map(p => `
-      <div class="problem ${esc(p.kind)}"><span class="p-icon">${icon(ic[p.kind] || 'info', 14)}</span>
-        <div><strong>${esc(p.provider)}</strong>${esc(p.message)}</div>
-        ${p.canDisable && S.providersOn && S.providersOn.has(p.provider) ? `<button class="btn btn-ghost" type="button" data-act="disable" data-key="${esc(p.provider)}">vypnout</button>` : '<span></span>'}
-      </div>`).join('')}</div>`;
+    const own = S.clientError ? `<div class="alert" role="alert">${icon('triangle-alert', 18)}<p>${esc(S.clientError)}</p></div>` : '';
+    // „Nejezdí tam“ není chyba – patří do přehledu dopravců, ne mezi potíže.
+    const bad = raw.filter(p => p.kind !== 'not_served');
+    if (!bad.length) { put($('#problems'), own); return; }
+    const names = [...new Set(bad.map(p => p.provider))];
+    put($('#problems'), `${own}<div class="problems"><button type="button" class="problems-head" data-act="problems" aria-expanded="${S.problemsOpen}">${icon('triangle-alert', 16)}<span>${esc(listed(names))}: ${pl(names.length, 'odpověď se nepodařila', 'odpovědi nejsou úplné', 'odpovědi nejsou úplné')}</span>${icon(S.problemsOpen ? 'chevron-up' : 'chevron-down', 16)}</button>
+      ${S.problemsOpen ? `<ul>${bad.map(p => `<li><strong>${esc(p.provider)}</strong><span>${esc(p.message)}</span>${p.canDisable && S.providersOn && S.providersOn.has(p.provider) ? `<button class="link" type="button" data-act="disable" data-key="${esc(p.provider)}">Příště se neptat</button>` : ''}</li>`).join('')}</ul>` : ''}</div>`);
   }
 
-  function renderTabs(list) {
-    if (!S.data) { $('#tabs').innerHTML = ''; $('#tabs').hidden = true; return; }
-    $('#tabs').hidden = false;
-    let bf = null, bt = null, bc = null, be = null;
-    for (const j of list) {
-      if (!bf || SORTERS.fastest(j, bf) < 0) bf = j;
-      if (!bt || SORTERS.fewest(j, bt) < 0) bt = j;
-      if (!bc || SORTERS.cheapest(j, bc) < 0) bc = j;
-      if (!be || SORTERS.earliest(j, be) < 0) be = j;
-    }
-    const connOnly = connectionsOnlyOn();
-    const activeSort = connOnly && S.sort === 'cheapest' ? 'earliest' : S.sort;
-    const rt = roundTripOn();
-    const cheapVal = bc && isFinite(priceKey(bc)) ? money(priceKey(bc)) : '—';
-    const tabs = [
-      ['fastest', 'Nejrychlejší', bf ? dur(bf.minutes) : '—'],
-      ['fewest', 'Nejméně přestupů', bt ? (bt.realTransfers ? pl(bt.realTransfers, '1 přestup', `${bt.realTransfers} přestupy`, `${bt.realTransfers} přestupů`) : 'Přímé') : '—'],
-      ...(!connOnly ? [['cheapest', rt ? 'Nejlevnější (tam i zpět)' : 'Nejlevnější', cheapVal]] : []),
-      ['earliest', 'Nejdřívější odjezd', be ? hhmm(be.dep) : '—'],
-    ];
-    $('#tabs').innerHTML = tabs.map(([k, label, val]) =>
-      `<button type="button" role="tab" class="sort-tab" aria-selected="${activeSort === k}" data-act="sort" data-key="${k}"><span class="t-label">${label}</span><span class="t-val">${esc(val)}</span></button>`).join('');
-  }
-
-  function renderChips() {
-    const box = $('#chips');
-    if (!S.data) { box.innerHTML = ''; return; }
-    const needsResearch = S.data.query && S.data.query.trainsOnly && !(S.modes.length === 1 && S.modes[0] === 'train');
-    const modeChanged = S.data.query && !!S.data.query.connectionsOnly !== !!S.connectionsOnly;
+  function renderHints() {
+    const q = S.data && S.data.query;
+    if (!q || S.searching) { put($('#hints'), ''); return; }
     const hints = [];
-    if (needsResearch) {
-      hints.push(`<div class="mode-hint">${icon('info', 15)}<span>Tohle hledání proběhlo jen pro vlaky. Pro zahrnutí autobusů nebo MHD spusťte hledání znovu.</span><button type="button" class="btn btn-secondary" data-act="research">Hledat znovu</button></div>`);
-    }
-    if (modeChanged) {
-      hints.push(`<div class="mode-hint">${icon('info', 15)}<span>${S.connectionsOnly ? 'Zapnuli jste režim pouze spojení (bez cen).' : 'Vypnuli jste režim bez cen – pro zjištění cen spusťte hledání znovu.'}</span><button type="button" class="btn btn-secondary" data-act="research">Hledat znovu</button></div>`);
-    }
-    const hint = hints.join('');
-    if (!S.data.journeys.length) { box.innerHTML = hint; return; }
-    const carriers = new Map();
-    getEnriched().forEach(j => j.vehicles.forEach(v => {
-      const name = v.carrier || j.provider;
-      if (!carriers.has(name)) carriers.set(name, modeOf(v).icon);
-    }));
-    const chips = [...carriers].sort((a, b) => a[0].localeCompare(b[0], 'cs')).map(([name, ic]) =>
-      `<button type="button" class="chip" data-act="carrier" data-key="${esc(name)}" aria-pressed="${!S.off.has(name)}">${icon(ic, 14)}${esc(name)}</button>`).join('');
-    const active = [];
-    if (S.modes.length !== ALL_GROUPS.length) active.push(['modes', 'Doprava: ' + S.modes.map(m => ({ train: 'vlaky', bus: 'autobusy', city: 'MHD' })[m]).join(', ')]);
-    if (S.direct) active.push(['direct', 'Jen přímá']);
-    if (S.maxT !== 'any') active.push(['maxT', `Max. ${S.maxT} ${pl(Number(S.maxT), 'přestup', 'přestupy', 'přestupů')}`]);
-    if (S.buffer) active.push(['buffer', `Přestup ≥ ${S.buffer} min`]);
-    if (S.onlyPriced) active.push(['onlyPriced', 'Jen se známou cenou']);
-    if (S.regional) active.push(['regional', 'Jen regionální vlaky']);
-    const any = active.length || S.off.size;
-    box.innerHTML = `${hint}<span class="row-label">Dopravci</span>${chips}`
-      + active.map(([k, label]) => `<button type="button" class="tag tag-accent chip-clear" data-act="clear" data-key="${k}">${esc(label)}${icon('x', 13)}</button>`).join('')
-      + (any ? `<button class="btn btn-ghost" type="button" data-act="reset" style="font-size:13px">Zrušit filtry</button>` : '')
-      + `<span class="vsep"></span><div class="legend"><span><i style="background:var(--color-text)"></i>Vlak</span><span><i style="background:var(--mode-bus)"></i>Autobus</span><span><i style="background:var(--mode-city)"></i>MHD</span><span><i class="walk"></i>Pěšky / přesun</span></div>`;
+    if (q.trainsOnly && !(S.modes.length === 1 && S.modes[0] === 'train')) hints.push('Hledal jsem jen vlaky. Autobusy a MHD přidá nové hledání.');
+    if (!!q.connectionsOnly !== !!S.connectionsOnly) hints.push(S.connectionsOnly ? 'Jen jízdní řád platí od dalšího hledání.' : 'Tyhle výsledky jsou bez cen. Ceny zjistí nové hledání.');
+    put($('#hints'), hints.map(h => `<div class="hint"><p>${h}</p><button type="button" class="btn" data-act="research">Hledat znovu</button></div>`).join(''));
   }
 
-  // ---- karta spoje ---------------------------------------------------------
-  function legLabel(leg) { return leg.line || modeOf(leg).name; }
+  // ---- řazení --------------------------------------------------------------------
+  function renderTabs(list) {
+    if (!S.data || !list.length) { put($('#tabs'), ''); return; }
+    const best = key => list.reduce((b, j) => (!b || SORTERS[key](j, b) < 0 ? j : b), null);
+    const connOnly = connectionsOnlyOn();
+    const active = connOnly && S.sort === 'cheapest' ? 'earliest' : S.sort;
+    const cheap = priceKey(best('cheapest')), few = best('fewest').realTransfers;
+    const tabs = [
+      ['earliest', 'Podle odjezdu', hhmm(best('earliest').dep)],
+      ...(connOnly ? [] : [['cheapest', roundTripOn() ? 'Nejlevnější tam i zpět' : 'Nejlevnější', isFinite(cheap) ? money(cheap) : 'bez ceny']]),
+      ['fastest', 'Nejrychlejší', dur(best('fastest').minutes)],
+      ['fewest', 'Nejméně přestupů', few ? transfersText(few) : 'přímo'],
+    ];
+    put($('#tabs'), `<div class="tabs" role="group" aria-label="Řazení">${tabs.map(([k, label, val]) =>
+      `<button type="button" data-act="sort" data-key="${k}" aria-pressed="${active === k}"><span>${label}</span><strong>${esc(val)}</strong></button>`).join('')}</div>`);
+  }
+
+  // ---- grafikon: společná časová osa výsledků ---------------------------------------
+  // Všechny spoje leží na jedné ose podle skutečného odjezdu a příjezdu.
+  const localMinutes = iso => Date.parse(iso.slice(0, 16) + 'Z') / 60000;
+
+  function timeScale(list) {
+    if (!list.length) return null;
+    const shift = localMinutes(list[0].dep) - list[0].depM;       // časové pásmo osy
+    const deps = list.map(j => j.depM), arrs = list.map(j => j.arrM).sort((a, b) => a - b);
+    const from = Math.min(...deps) + shift;
+    // Pár spojů na dlouho (noční přestup) nesmí zmáčknout všechny ostatní.
+    const usual = arrs[Math.floor((arrs.length - 1) * 0.9)];
+    const to = Math.max(usual, Math.max(...deps) + 60) + shift;
+    const most = window.innerWidth < 720 ? 5 : 9;
+    const step = [30, 60, 120, 180, 240, 360, 720, 1440, 2880].find(s => (to - from) / s <= most - 1) || 2880;
+    const t0 = Math.floor(from / step) * step, t1 = Math.max(Math.ceil(to / step) * step, t0 + step);
+    return { t0, t1, step, shift, at: m => (m + shift - t0) / (t1 - t0) * 100 };
+  }
+
+  function renderAxis(sc) {
+    if (!sc) { put($('#axis'), ''); return; }
+    const ticks = [];
+    for (let t = sc.t0; t < sc.t1; t += sc.step) {
+      const d = new Date(t * 60000), midnight = t % 1440 === 0;
+      ticks.push(`<span class="${midnight ? 'midnight' : ''}" style="left:${((t - sc.t0) / (sc.t1 - sc.t0) * 100).toFixed(2)}%">${midnight ? `${d.getUTCDate()}. ${d.getUTCMonth() + 1}.` : `${d.getUTCHours()}:${pad(d.getUTCMinutes())}`}</span>`);
+    }
+    put($('#axis'), `<div class="axis-row"><div class="axis-ticks">${ticks.join('')}</div></div>`);
+  }
+
+  function track(j, sc) {
+    const pos = (a, b) => { const l = sc.at(a), r = Math.min(100, sc.at(b)); return l >= 100 ? null : `left:${l.toFixed(2)}%;width:${Math.max(0.6, r - l).toFixed(2)}%`; };
+    const parts = [`<i class="thread" style="${pos(j.depM, j.arrM)}"></i>`];
+    j.vehicles.forEach(v => {
+      const style = pos(minutes(v.dep), minutes(v.arr));
+      if (style) parts.push(`<i class="run ${modeOf(v).group}" style="${style}"><b>${esc(shortLine(v))}</b></i>`);
+    });
+    if (sc.at(j.arrM) > 100.5) parts.push(`<i class="beyond">${icon('arrow-right', 14)}</i>`);
+    return `<div class="track-row" aria-hidden="true" style="--step:${(sc.step / (sc.t1 - sc.t0) * 100).toFixed(3)}%">${parts.join('')}</div>`;
+  }
+
+  // ---- řádek spoje -----------------------------------------------------------------
+  function legLabel(leg) { return (leg.line || modeOf(leg).name).replace(/^0+(?=\d)/, ''); }
+
+  // Do pruhu na ose jen druh a číslo: „RJ 1031 RegioJet“ -> „RJ 1031“
+  function shortLine(leg) { const label = legLabel(leg), m = /^\S{1,4} \d+/.exec(label); return m ? m[0] : label; }
+
+  // „Brno, ÚAN Zvonařka (stan. 5)“ -> „Brno, ÚAN Zvonařka“
+  function shortStation(name) { return String(name || '').replace(/\s*\([^)]*\)\s*$/, ''); }
+
+  // Zdroj „IDS“ prodává přes e-shop IDOS nebo podle tarifu kraje – v nabídce píšeme IDOS.
+  function sellerName(j) { return j.provider === 'IDS' ? 'IDOS' : j.provider; }
+
+  function badge(leg) {
+    const m = modeOf(leg);
+    return `<span class="ride ${m.group}" title="${esc(leg.carrier || '')}">${icon(m.icon, 14)}${esc(legLabel(leg))}</span>`;
+  }
 
   function routeStrip(j) {
-    const parts = [];
-    if (j.hack) parts.push(`<span class="badge tag-accent">${icon('lightbulb', 14)}Travel hack</span>`);
+    const first = j.legs[0], last = j.legs[j.legs.length - 1];
+    const parts = [`<span class="stn">${esc(shortStation(first.from))}</span>`];
     j.vehicles.forEach((v, i) => {
-      const m = modeOf(v);
-      const badge = `<span class="badge" style="background:${m.bg};color:${m.fg}" title="${esc(legLabel(v))}: ${esc(v.from)} → ${esc(v.to)}">${icon(m.icon, 14)}${esc(legLabel(v))}</span>`;
-      if (i === 0) { parts.push(badge); return; }
-      const w = j.waits[i - 1];
-      const risk = w.gap < RISKY_TRANSFER;
-      // přestup a další spoj drží pohromadě – při zalomení řádku se nerozdělí
-      parts.push(`<span class="strip-step"><span class="strip-x ${risk ? 'risk' : ''}" title="Přestup ${w.gap} min v ${esc(w.at)}${risk ? ' – riziko' : ''}">${icon('arrow-right', 13)}<span>${esc(shortStation(w.at))} · ${w.gap} min</span>${icon('arrow-right', 13)}</span>${badge}</span>`);
+      if (i) {
+        const w = j.waits[i - 1], risk = w.gap < RISKY_TRANSFER;
+        parts.push(`<span class="change ${risk ? 'risk' : ''}">${risk ? icon('triangle-alert', 13) : ''}${esc(shortStation(w.at))} ${dur(w.gap)}</span>`);
+      }
+      parts.push(badge(v));
     });
+    parts.push(`<span class="stn">${esc(shortStation(last.to))}</span>`);
     return `<div class="strip">${parts.join('')}</div>`;
   }
-
-  // „Veselí n.Lužnicí“ zůstane, „Brno, ÚAN Zvonařka (stan. 5)“ -> „Brno, ÚAN Zvonařka“.
-  function shortStation(name) { return String(name || '').replace(/\s*\([^)]*\)\s*$/, ''); }
 
   function computePicks(list) {
     if (list.length < 2) return { cheapest: null, fastest: null, value: null };
@@ -1217,146 +915,121 @@
     return { cheapest: cheapest ? cheapest.id : null, fastest: fastest ? fastest.id : null, value: valueId };
   }
 
-  function journeyCard(j, picks) {
+  function journeyRow(j, picks, sc) {
     const isOpen = S.open === j.id;
     const first = j.vehicles[0] || j.legs[0];
     const days = Math.round((new Date(dayOf(j.arr)) - new Date(dayOf(j.dep))) / 86400000);
-    // Jeden řádek: čím se jede a kde se přestupuje. Podrobnosti (časy,
-    // zastávky) jsou v rozbaleném detailu – tady by se jen opakovaly.
-    const strip = routeStrip(j);
-    const pickTags = [];
-    if (picks && picks.cheapest === j.id) pickTags.push(`<span class="pick-tag best">${icon('star', 11)}Nejlevnější</span>`);
-    if (picks && picks.fastest === j.id) pickTags.push(`<span class="pick-tag fast">Nejrychlejší</span>`);
-    if (picks && picks.value === j.id) pickTags.push(`<span class="pick-tag best">Nejlepší poměr</span>`);
-    const reservation = j.legs.some(l => l.reservation) ? `<span class="tag tag-neutral">povinná místenka</span>` : '';
-    const platform = first && first.stops[0] && first.stops[0].platform ? `<span class="muted">${esc(first.from)}: nástupiště ${esc(first.stops[0].platform)}</span>` : '';
+    const tags = [];
+    if (picks.cheapest === j.id) tags.push('<span class="pick">Nejlevnější</span>');
+    if (picks.fastest === j.id) tags.push('<span class="pick">Nejrychlejší</span>');
+    if (picks.value === j.id) tags.push('<span class="pick">Nejlepší poměr ceny a času</span>');
+    if (j.hack) tags.push(`<span class="tag">${icon('lightbulb', 13)}Levnější kombinace jízdenek</span>`);
+    if (j.legs.some(l => l.reservation)) tags.push('<span class="tag">Povinná místenka</span>');
+    if (first && first.stops[0] && first.stops[0].platform) tags.push(`<span class="tag">Nástupiště ${esc(first.stops[0].platform)}</span>`);
     const seats = (j.fares.find(f => f.seats != null) || {}).seats;
-    const subParts = [esc(j.provider)];
-    const orig = j.price != null ? originalFare(j) : '';
-    if (orig) subParts.push(orig);
-    if (seats != null && seats <= 6) subParts.push(pl(seats, 'zbývá 1 místo', `zbývají ${seats} místa`, `zbývá ${seats} míst`));
+    if (seats != null && seats <= 6) tags.push(`<span class="tag warn">${pl(seats, 'Zbývá 1 místo', `Zbývají ${seats} místa`, `Zbývá ${seats} míst`)}</span>`);
     const connOnly = connectionsOnlyOn();
-    const stillPricing = !connOnly && j.price == null && S.searching && (providerStatus(j.provider) || {}).status === 'running';
-    const buyLabel = j.price != null ? 'Koupit' : (connOnly ? 'Jízdní řád' : 'U dopravce');
-
-    return `<article class="jr ${isOpen ? 'open' : ''}" data-id="${esc(j.id)}">
-      <div class="jr-head" role="button" tabindex="0" data-act="toggle" data-key="${esc(j.id)}" aria-expanded="${isOpen}">
-        <div class="jr-times">
-          <div class="jr-clock"><span>${hhmm(j.dep)}</span><span class="dash">–</span><span>${hhmm(j.arr)}</span>${days > 0 ? `<sup>+${days}</sup>` : ''}</div>
-          <div class="jr-dur"><strong>${dur(j.minutes)}</strong><span class="muted">${j.realTransfers ? pl(j.realTransfers, '1 přestup', `${j.realTransfers} přestupy`, `${j.realTransfers} přestupů`) : 'Přímé'}</span></div>
-          <div class="jr-stations">${esc(j.legs[0].from)} → ${esc(j.legs[j.legs.length - 1].to)}</div>
-        </div>
-        <div class="jr-mid">${pickTags.length ? `<div class="jr-picks">${pickTags.join('')}</div>` : ''}${strip}${reservation || platform ? `<div class="jr-info">${reservation}${platform}</div>` : ''}</div>
-        <div class="jr-price">
-          <div><div class="amount ${j.price == null ? 'unknown' : ''}">${esc(priceText(j))}</div>
-            ${roundTrip(j) ? `<div class="rt">${icon('arrow-left-right', 12)}tam i zpět <strong>${money(j.roundTrip.price)}</strong>${j.roundTrip.saving ? ` <span class="rt-save">−${money(j.roundTrip.saving)}</span>` : ''}</div>` : ''}
-            <div class="sub">${stillPricing ? `<span class="pending">${icon('loader-circle', 12, 'spin')}zjišťuji cenu…</span>` : subParts.join(' · ')}</div></div>
-          <div class="jr-actions">
-            <button class="btn btn-secondary" type="button" data-act="toggle" data-key="${esc(j.id)}">Detail${icon(isOpen ? 'chevron-up' : 'chevron-down', 16)}</button>
-            ${j.link ? `<button class="btn btn-primary" type="button" data-act="buy" data-key="${esc(j.id)}">${buyLabel}</button>` : ''}
-          </div>
-        </div>
-      </div>
-      ${isOpen ? journeyDetail(j) : ''}
-    </article>`;
+    const pending = !connOnly && j.price == null && S.searching && (providerStatus(j.provider) || {}).status === 'running';
+    const orig = j.price != null ? originalFare(j) : '';
+    const amount = pending ? '<span class="pending">Zjišťuji cenu…</span>' : connOnly && j.price == null ? '' : esc(priceText(j));
+    return `<div class="jr-main">
+        <button type="button" class="jr-hit" data-act="toggle" data-key="${esc(j.id)}" aria-expanded="${isOpen}" aria-label="${isOpen ? 'Skrýt' : 'Ukázat'} podrobnosti spoje ${hhmm(j.dep)} až ${hhmm(j.arr)}, ${esc(j.provider)}"></button>
+        <div class="jr-times"><div class="clock">${hhmm(j.dep)}<i>–</i>${hhmm(j.arr)}${days > 0 ? `<sup title="Příjezd o ${days} ${pl(days, 'den', 'dny', 'dní')} později">+${days}</sup>` : ''}</div>
+          <div class="jr-dur">${dur(j.minutes)}, ${transfersText(j.realTransfers)}</div></div>
+        <div class="jr-line">${track(j, sc)}${routeStrip(j)}${tags.length ? `<div class="tags">${tags.join('')}</div>` : ''}</div>
+        <div class="jr-price"><div class="amount ${j.price == null ? 'unknown' : ''} ${picks.cheapest === j.id ? 'best' : ''}">${amount}</div>
+          ${j.roundTrip ? `<div class="rt">tam i zpět <strong>${money(j.roundTrip.price)}</strong></div>` : ''}
+          <div class="seller">${esc(sellerName(j))}${orig ? ` <span>(${orig})</span>` : ''}</div>
+          ${j.link ? `<a class="buy" href="${esc(j.link)}" target="_blank" rel="noopener">${j.price != null ? 'Koupit' : 'Otevřít web'}</a>` : ''}</div>
+      </div>${isOpen ? journeyDetail(j) : ''}`;
   }
 
-  // Kraj · integrovaný systém · zóna stanice (z databáze zastávek).
+  // Řádky se drží podle id spoje: beze změny zůstanou ve stránce tak, jak jsou
+  // (včetně fokusu), přepíše se jen ten, kterému třeba přibyla cena.
+  const rowsById = new Map();
+  function renderList(list) {
+    const box = $('#list'), picks = computePicks(list), sc = timeScale(list);
+    renderAxis(sc);
+    const keep = new Set();
+    let next = box.firstElementChild;
+    for (const j of list) {
+      keep.add(j.id);
+      let el = rowsById.get(j.id);
+      if (!el) { el = document.createElement('article'); el.className = 'jr'; rowsById.set(j.id, el); }
+      put(el, journeyRow(j, picks, sc));
+      el.classList.toggle('open', S.open === j.id);
+      if (el === next) next = next.nextElementSibling;
+      else box.insertBefore(el, next);
+    }
+    for (const [id, el] of rowsById) if (!keep.has(id)) { el.remove(); rowsById.delete(id); }
+  }
+
+  // ---- podrobnosti spoje ----------------------------------------------------------
   function placeInfo(p) {
     const text = placeMeta(p);
-    return text ? `<span class="place-info" title="${esc(p.idsName || p.country || '')}">${icon('map-pin', 12)}${esc(text)}</span>` : '';
+    return text ? `<small title="${esc(p.idsName || p.country || '')}">${esc(text)}</small>` : '';
   }
 
   function journeyDetail(j) {
     const steps = [];
     j.legs.forEach((leg, i) => {
+      const length = dur(minutes(leg.arr) - minutes(leg.dep));
       if (leg.mode === 'walk') {
-        steps.push(`<div class="step"><div class="muted" style="padding:12px 0;font-size:13px">${hhmm(leg.dep)}</div><div class="walk-line"><span></span></div>
-          <div class="walk-body"><span class="what">${icon('footprints', 16)}Přesun · ${dur(minutes(leg.arr) - minutes(leg.dep))}</span><span class="route">${esc(leg.from)} → ${esc(leg.to)}</span></div></div>`);
+        steps.push(`<li class="walk"><time>${hhmm(leg.dep)}</time><div>${icon('footprints', 16)} Přesun ${length}: ${esc(leg.from)} – ${esc(leg.to)}</div></li>`);
       } else {
-        const m = modeOf(leg);
-        const key = j.id + '#' + i;
-        const mid = leg.stops.slice(1, -1);
-        const on = S.stopsOpen.has(key);
-        const startPlat = leg.stops[0] && leg.stops[0].platform ? `nástupiště ${esc(leg.stops[0].platform)}` : '';
-        const endStop = leg.stops[leg.stops.length - 1];
-        const endPlat = endStop && endStop.platform && leg.stops.length > 1 ? `nástupiště ${esc(endStop.platform)}` : '';
-        steps.push(`<div class="step">
-          <div class="step-time"><strong>${hhmm(leg.dep)}</strong></div>
-          <div class="rail"><span class="node" style="border-color:${m.bg}"></span><span class="bar" style="background:${m.bg}"></span><span class="node" style="border-color:${m.bg}"></span></div>
-          <div class="step-body">
-            <div class="step-place"><strong>${esc(leg.from)}</strong><span>${startPlat}</span>${placeInfo(leg.fromInfo)}</div>
-            <div class="step-line"><span class="badge" style="background:${m.bg};color:${m.fg}">${icon(m.icon, 14)}${esc(legLabel(leg))}</span>
-              <span class="meta">${esc(leg.carrier || j.provider)} · ${dur(minutes(leg.arr) - minutes(leg.dep))}</span>
-              ${leg.reservation ? '<span class="tag tag-neutral">povinná místenka</span>' : ''}</div>
-            ${mid.length ? `<button type="button" class="btn btn-ghost stops-btn" data-act="stops" data-key="${esc(key)}">${icon(on ? 'chevron-up' : 'chevron-down', 14)}${on ? 'Skrýt nácestné zastávky' : `Zobrazit ${mid.length} ${pl(mid.length, 'nácestnou zastávku', 'nácestné zastávky', 'nácestných zastávek')}`}</button>` : ''}
-            ${on ? `<div class="stops">${mid.map(s => `<div><span>${hhmm(s.arr || s.dep)}</span><span>${esc(s.name)}</span></div>`).join('')}</div>` : ''}
-          </div>
-          <div class="step-arr"><strong>${hhmm(leg.arr)}</strong></div>
-          <div class="step-place" style="padding-bottom:6px"><strong>${esc(leg.to)}</strong><span>${endPlat}</span>${placeInfo(leg.toInfo)}</div>
-        </div>`);
+        const m = modeOf(leg), key = j.id + '#' + i, mid = leg.stops.slice(1, -1), on = S.stopsOpen.has(key);
+        const end = leg.stops[leg.stops.length - 1];
+        const plat = s => s && s.platform ? `<span class="plat">nástupiště ${esc(s.platform)}</span>` : '';
+        steps.push(`<li class="leg ${m.group}">
+          <div class="at"><time>${hhmm(leg.dep)}</time><div><strong>${esc(leg.from)}</strong>${plat(leg.stops[0])}${placeInfo(leg.fromInfo)}</div></div>
+          <div class="during">${badge(leg)}<span>${esc(leg.carrier || j.provider)}, ${length}</span>${leg.reservation ? '<span class="tag">Povinná místenka</span>' : ''}
+            ${mid.length ? `<button type="button" class="link" data-act="stops" data-key="${esc(key)}" aria-expanded="${on}">${on ? 'Skrýt zastávky' : `${mid.length} ${pl(mid.length, 'zastávka', 'zastávky', 'zastávek')} cestou`}</button>` : ''}
+            ${on ? `<ol class="stops">${mid.map(s => `<li><time>${hhmm(s.arr || s.dep)}</time>${esc(s.name)}</li>`).join('')}</ol>` : ''}</div>
+          <div class="at"><time>${hhmm(leg.arr)}</time><div><strong>${esc(leg.to)}</strong>${leg.stops.length > 1 ? plat(end) : ''}${placeInfo(leg.toInfo)}</div></div>
+        </li>`);
       }
       const next = j.legs[i + 1];
-      if (next) {
+      if (next && leg.mode !== 'walk' && next.mode !== 'walk') {
         const gap = Math.round(minutes(next.dep) - minutes(leg.arr));
-        if (gap > 0 && leg.mode !== 'walk' && next.mode !== 'walk') {
+        if (gap > 0) {
           const risk = gap < RISKY_TRANSFER;
-          steps.push(`<div class="step"><div></div><div class="wait-line"><span></span></div>
-            <div class="wait-box ${risk ? 'risk' : ''}"><span class="what">${icon(risk ? 'triangle-alert' : 'clock', 15)}Přestup ${gap} min · ${esc(next.from)}</span>
-            ${risk ? `<span class="hint">Krátký přestup – při zpoždění hrozí, že ${esc(legLabel(next))} ujede.</span>` : ''}</div></div>`);
+          steps.push(`<li class="wait ${risk ? 'risk' : ''}"><div>${icon(risk ? 'triangle-alert' : 'clock', 15)} ${dur(gap)} na přestup${risk ? `. Při zpoždění hrozí, že ${esc(legLabel(next))} ujede.` : ''}</div></li>`);
         }
       }
     });
 
-    const connOnly = connectionsOnlyOn();
-    const fare = bestFare(j);
-    const rows = [
-      ['Doba jízdy', dur(j.minutes)],
-      ['Přestupy', j.realTransfers ? String(j.realTransfers) : 'Přímé'],
-      ['Zdroj dat', j.provider],
-    ];
-    if (!connOnly || j.price != null) {
-      rows.push(['Cena', priceText(j) + (originalFare(j) ? ` (${originalFare(j)})` : '')]);
-    }
-    if (j.roundTrip) rows.push(['Tam i zpět', `${money(j.roundTrip.price)} – ${j.roundTrip.how.join('; ')}`]);
+    const connOnly = connectionsOnlyOn(), fare = bestFare(j), rows = [];
+    if (!connOnly || j.price != null) rows.push(['Cena', priceText(j) + (originalFare(j) ? ` (${originalFare(j)})` : '')]);
+    if (j.roundTrip) rows.push(['Tam i zpět', `${money(j.roundTrip.price)}: ${j.roundTrip.how.join('; ')}${j.roundTrip.saving ? `, ušetříte ${money(j.roundTrip.saving)}` : ''}`]);
     // "od" je u ÖBB jen předložka k ceně ("od 22 €"), jako tarif nic neříká.
     const fareLabel = fare && fare.label !== 'od' ? fare.label : '';
-    if (fare && (fare.tariff || fareLabel)) rows.push(['Tarif', [fareLabel, fare.tariff].filter(Boolean).join(' · ')]);
-    if (j.walkMin) rows.push(['Přesuny pěšky', dur(j.walkMin)]);
+    if (fare && (fare.tariff || fareLabel)) rows.push(['Tarif', [fareLabel, fare.tariff].filter(Boolean).join(', ')]);
+    if (j.walkMin) rows.push(['Pěšky', dur(j.walkMin)]);
     const rides = j.legs.filter(l => l.mode !== 'walk');
     const startInfo = (rides[0] || j.legs[0]).fromInfo, endInfo = (rides[rides.length - 1] || j.legs[j.legs.length - 1]).toInfo;
     const zoneOf = p => p && p.zones && p.zones.length ? `${p.ids} ${p.zones.join(', ')}` : '';
-    if (zoneOf(startInfo) || zoneOf(endInfo)) rows.push(['Tarifní zóny', `${zoneOf(startInfo) || '?'} → ${zoneOf(endInfo) || '?'}`]);
+    if (zoneOf(startInfo) || zoneOf(endInfo)) rows.push(['Tarifní zóny', `${zoneOf(startInfo) || '?'} – ${zoneOf(endInfo) || '?'}`]);
+    rows.push(['Zdroj', j.provider]);
 
-    // Další dostupné tarify / třídy (např. RegioJet Low Cost / Standard / Business, ÖBB 1. třída).
-    const distinctFares = (j.fares || [])
-      .filter(f => f.czk != null)
-      .sort((a, b) => a.czk - b.czk)
-      .filter((f, idx, arr) => idx === 0 || Math.abs(f.czk - arr[idx - 1].czk) > 0.5 || f.label !== arr[idx - 1].label || f.tariff !== arr[idx - 1].tariff);
-    const faresHtml = distinctFares.length > 1
-      ? `<div class="fares-list"><div class="sec-title" style="margin:0">Tarify a třídy</div>${distinctFares.map((f, idx) => {
-          const name = [f.label && f.label !== 'od' ? f.label : '', f.tariff].filter(Boolean).join(' · ') || `Tarif ${idx + 1}`;
-          const seatsTxt = f.seats != null && f.seats <= 6 ? ` (${f.seats} m.)` : '';
-          return `<div class="fare-row"><span>${esc(name)}${esc(seatsTxt)}</span><strong>${esc(money(f.czk))}</strong></div>`;
-        }).join('')}</div>` : '';
-
-    const segments = j.segments.length ? `<div class="segments"><div class="sec-title" style="margin:0">Jízdenky ke koupi</div>${j.segments.map((s, i) =>
-      `<div>${i + 1}. ${esc(s.from)} → ${esc(s.to)} · ${esc(s.provider)}: <strong>${esc(s.priceLabel)}</strong>${s.link ? ` · <a href="${esc(s.link)}" target="_blank" rel="noopener">koupit</a>` : ''}</div>`).join('')}</div>` : '';
+    // Další tarify a třídy (RegioJet Low Cost / Standard / Business, ÖBB 1. třída …)
+    const fares = (j.fares || []).filter(f => f.czk != null).sort((a, b) => a.czk - b.czk)
+      .filter((f, i, arr) => !i || Math.abs(f.czk - arr[i - 1].czk) > 0.5 || f.label !== arr[i - 1].label || f.tariff !== arr[i - 1].tariff);
+    const faresHtml = fares.length > 1 ? `<h3>Tarify a třídy</h3><dl>${fares.map((f, i) => {
+      const name = [f.label && f.label !== 'od' ? f.label : '', f.tariff].filter(Boolean).join(', ') || `Tarif ${i + 1}`;
+      return `<div><dt>${esc(name)}${f.seats != null && f.seats <= 6 ? ` (${f.seats} ${pl(f.seats, 'místo', 'místa', 'míst')})` : ''}</dt><dd>${esc(money(f.czk))}</dd></div>`;
+    }).join('')}</dl>` : '';
+    const segments = j.segments.length ? `<h3>Jízdenky ke koupi</h3><ol class="tickets">${j.segments.map(s =>
+      `<li><div>${esc(s.from)} – ${esc(s.to)}<small>${esc(s.provider)}</small></div><strong>${esc(s.priceLabel)}</strong>${s.link ? `<a href="${esc(s.link)}" target="_blank" rel="noopener">Koupit</a>` : ''}</li>`).join('')}</ol>` : '';
     // cena tam i zpět je v souhrnu – poznámka „↔ …“ by ji jen opakovala
-    const notes = j.notes.filter(n => !(j.roundTrip && n.startsWith('↔'))).map(n => `<p class="note-warn">${esc(n)}</p>`).join('');
-    return `<div class="jr-detail">
-      <div class="itin"><div class="sec-title">Itinerář</div>${steps.join('')}</div>
-      <aside class="summary"><div class="sec-title" style="margin:0">Souhrn</div>
-        <div class="rows">${rows.map(([k, v]) => `<div class="row"><span>${k}</span><strong>${esc(v)}</strong></div>`).join('')}</div>
-        ${faresHtml}${notes}${segments}
-        ${!connOnly && j.price == null && j.fareStatus === 'unknown' ? '<p>Cenu tento zdroj neuvádí – ověřte ji u dopravce.</p>' : ''}
-        ${j.link ? `<button class="btn btn-primary buy" type="button" data-act="buy" data-key="${esc(j.id)}"><span>${j.price != null ? 'Koupit u ' : 'Otevřít u '}${esc(j.provider)}</span>${icon('arrow-up-right', 18)}</button>` : ''}
-        <div class="summary-tools">
-          <button class="btn btn-secondary" type="button" data-act="copy-itin" data-key="${esc(j.id)}">${icon('copy', 14)}<span>Kopírovat</span></button>
-          <button class="btn btn-secondary" type="button" data-act="export-ics" data-key="${esc(j.id)}">${icon('calendar-plus', 14)}<span>Kalendář (.ics)</span></button>
-        </div>
-      </aside>
-    </div>`;
+    const notes = j.notes.filter(n => !(j.roundTrip && n.startsWith('↔'))).map(n => `<p class="note">${esc(n)}</p>`).join('');
+    return `<div class="detail"><ol class="itin">${steps.join('')}</ol>
+      <aside class="ticket"><dl>${rows.map(([k, v]) => `<div><dt>${k}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl>
+        ${notes}${segments}${faresHtml}
+        ${!connOnly && j.price == null && j.fareStatus === 'unknown' ? '<p class="note">Cenu tento zdroj neuvádí. Ověřte ji u dopravce.</p>' : ''}
+        <div class="ticket-tools">${j.link ? `<a class="btn main" href="${esc(j.link)}" target="_blank" rel="noopener">${j.price != null ? 'Koupit' : 'Otevřít'} u ${esc(sellerName(j))}</a>` : ''}
+          <button class="btn" type="button" data-act="copy-itin" data-key="${esc(j.id)}">${icon('copy', 15)}Kopírovat</button>
+          <button class="btn" type="button" data-act="export-ics" data-key="${esc(j.id)}">${icon('calendar-plus', 15)}Do kalendáře</button></div>
+      </aside></div>`;
   }
 
   function formatItineraryText(j) {
@@ -1423,33 +1096,234 @@
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
-  function renderList(list) {
-    const picks = computePicks(list);
-    $('#list').innerHTML = list.map(j => journeyCard(j, picks)).join('');
-    $('#list').style.opacity = S.searching && !list.length ? '.4' : '1';
-  }
-
   function renderEmpty(list) {
     const box = $('#empty');
-    if (!S.data || list.length) { box.innerHTML = ''; return; }
-    if (S.searching) {
-      box.innerHTML = `<div class="empty"><h3>Hledám…</h3><p>Výsledky se zobrazí, jakmile odpoví první dopravce. Pomalejší zdroje (prohlížeč) dobíhají postupně.</p></div>`;
-      return;
-    }
+    if (!S.data || list.length) { put(box, ''); return; }
+    if (S.searching) { put(box, `<div class="skeleton" aria-hidden="true">${'<div></div>'.repeat(5)}</div>`); return; }
     const total = S.data.journeys.length;
     if (total) {
-      box.innerHTML = `<div class="empty"><h3>Žádné spojení neodpovídá filtrům</h3><p>Nalezeno ${total} spojení, ale všechna skrývají zvolené filtry. Zkuste povolit další druhy dopravy, dopravce nebo delší přestupy.</p><button class="btn btn-secondary" type="button" data-act="reset-all">Zrušit filtry</button></div>`;
+      put(box, `<div class="empty"><h3>Filtry skryly všechny spoje</h3><p>Našel jsem ${total} ${pl(total, 'spoj', 'spoje', 'spojů')}. Povolte další druhy dopravy, dopravce nebo kratší přestupy.</p><button class="btn main" type="button" data-act="reset-all">Ukázat všechny</button></div>`);
       return;
     }
-    const failed = S.data.problems.filter(p => p.kind === 'error' || p.kind === 'blocked').map(p => p.provider);
-    const notServed = S.data.problems.filter(p => p.kind === 'not_served').map(p => p.provider);
-    let text = 'Žádné spoje pro zadané parametry. Zkuste jiný čas nebo víc zdrojů dat.';
-    if (failed.length) text = `Nepodařilo se načíst: ${[...new Set(failed)].join(', ')}. Zkuste jiné zdroje dat, nebo hledání opakujte.`;
-    else if (notServed.length) text = `${[...new Set(notServed)].join(', ')} do této destinace nejezdí. Zapněte další zdroje dat.`;
-    box.innerHTML = `<div class="empty"><h3>Nic jsem nenašel</h3><p>${esc(text)}</p></div>`;
+    const names = kind => [...new Set(S.data.problems.filter(p => kind.includes(p.kind)).map(p => p.provider))];
+    const failed = names(['error', 'blocked']), away = names(['not_served']);
+    let text = 'V tuhle dobu tu nic nejede. Zkuste jiný čas nebo den.';
+    if (failed.length) text = `Neodpověděli: ${failed.join(', ')}. Zkuste hledat znovu nebo zapněte další dopravce.`;
+    else if (away.length) text = `Vybraní dopravci tuhle trasu neobsluhují (${listed(away, 5)}). Zapněte další.`;
+    put(box, `<div class="empty"><h3>Žádný spoj jsem nenašel</h3><p>${esc(text)}</p><button class="btn main" type="button" data-act="research">Hledat znovu</button> <button class="btn" type="button" data-act="sheet" data-key="sources">Vybrat dopravce</button></div>`);
   }
 
-  // ---- toast ---------------------------------------------------------------
+  // ---- cenový kalendář ------------------------------------------------------------
+  const WD_SHORT = ['po', 'út', 'st', 'čt', 'pá', 'so', 'ne'];
+
+  function renderCalendar() {
+    const box = $('#calendar');
+    if (!S.calData && !S.calLoading && !S.calError) { put(box, ''); return; }
+    const days = (S.calData && S.calData.days) || [];
+    const priced = days.filter(d => d.price != null), prices = priced.map(d => d.price);
+    const minP = prices.length ? Math.min(...prices) : null, maxP = prices.length ? Math.max(...prices) : null;
+    const chosen = fDate.value, chosenDay = priced.find(d => d.date === chosen);
+    const label = d => { const o = new Date(d.date + 'T12:00'); return `${WD_SHORT[d.weekday] || ''} ${o.getDate()}. ${o.getMonth() + 1}.`; };
+    const cols = days.map(d => {
+      const busy = d.status === 'pending' || d.status === 'running', best = minP != null && d.price != null && d.price - minP < 0.5;
+      const height = d.price == null ? 0 : maxP > minP ? Math.round(20 + (d.price - minP) / (maxP - minP) * 80) : 50;
+      return `<button type="button" class="day ${best ? 'best' : ''} ${d.weekday >= 5 ? 'weekend' : ''}" data-act="cal-pick" data-key="${esc(d.date)}" aria-pressed="${d.date === chosen}">
+        <span class="day-bar"><i class="${busy ? 'busy' : ''}" style="block-size:${busy ? 30 : height}%"></i></span>
+        <strong>${busy ? '…' : d.price != null ? esc(money(d.price)) : 'bez ceny'}</strong><span>${esc(label(d))}</span><small>${d.price != null ? esc(d.provider) : ''}</small></button>`;
+    }).join('');
+    let foot = '';
+    if (minP != null) {
+      const best = priced.find(d => d.price - minP < 0.5), save = chosenDay ? chosenDay.price - minP : 0;
+      foot = `Nejlevněji ${esc(label(best))} za ${esc(money(minP))} (${esc(best.provider)})${save >= 1 ? `, o ${esc(money(save))} méně než ve vybraný den` : ''}. Kliknutím na den najdete jeho spoje.`;
+    } else if (!S.calLoading && days.length) foot = 'Rychlí dopravci tu ceny nemají. Zkuste úplné hledání pro jeden den.';
+    put(box, `<section class="cal" aria-label="Ceny v okolních dnech"><header><h3>Ceny v okolních dnech</h3>
+        ${S.calLoading ? '<button type="button" class="link" data-act="cal-cancel">Zastavit</button>' : ''}
+        <button type="button" class="x" data-act="cal-close" aria-label="Zavřít ceny v okolních dnech">${icon('x', 17)}</button></header>
+      ${S.calError ? `<p class="cal-err">${esc(S.calError)}</p>` : ''}${cols ? `<div class="cal-days">${cols}</div>` : S.calError ? '' : '<p>Ptám se rychlých dopravců na sedm dní…</p>'}
+      ${foot ? `<p>${foot}</p>` : ''}</section>`);
+  }
+
+  // ---- cestující ------------------------------------------------------------------
+  function passengerCategory(p) {
+    const age = Number(p.age);
+    if (age < 6) return 'dítě do 6 let';
+    if (age < 15) return 'dítě 6–14 let';
+    if (age < 18) return 'mladistvý 15–17 let';
+    if (age >= 65) return 'senior 65+';
+    if (p.isic && age < 26) return 'student s ISIC';
+    return 'dospělý';
+  }
+
+  // Předplatné zóny cestujícího pro server: {"PID": "P, 0, B, 1"}.
+  function passesFor(i) {
+    const out = {};
+    S.passes.filter(e => (e.pax === 'all' || e.pax === i) && e.zones.trim()).forEach(e => {
+      out[e.system] = out[e.system] ? `${out[e.system]}, ${e.zones}` : e.zones;
+    });
+    return out;
+  }
+  const activePasses = () => S.passes.filter(e => e.zones.trim() && (e.pax === 'all' || e.pax < S.pax.length));
+
+  function passengerSummary() {
+    if (S.pax.length > 1) return `${S.pax.length} ${S.pax.length < 5 ? 'cestující' : 'cestujících'}`;
+    const p = S.pax[0], cards = [p.isic && 'ISIC', p.inKarta && `In Karta ${p.inKarta}`, p.skFree && 'SK zdarma', p.dTicket && 'D-Ticket', activePasses().length && 'předplatné'].filter(Boolean);
+    return `1 cestující, ${p.age} let${cards.length ? ` (${cards.join(', ')})` : ''}`;
+  }
+
+  // ---- postranní panel --------------------------------------------------------------
+  const sheet = $('#sheet');
+  const SHEETS = {
+    pax: ['Kdo jede', paxSheet], sources: ['Dopravci', sourcesSheet],
+    ways: ['Jak ušetřit', waysSheet], settings: ['Nastavení', settingsSheet],
+  };
+
+  function renderSheet() {
+    if (!S.sheet) return;
+    const [title, body] = SHEETS[S.sheet];
+    put($('#sheet-body'), `<header><h1 id="sheet-title">${title}</h1><button type="button" class="x" data-act="sheet-close" aria-label="Zavřít">${icon('x', 20)}</button></header>${body()}`);
+  }
+
+  function paxSheet() {
+    const rows = S.pax.map((p, i) => `<fieldset class="person"><legend>${S.pax.length > 1 ? `${i + 1}. cestující` : 'Cestující'}</legend>
+        <div class="person-top"><label class="age"><input type="number" inputmode="numeric" min="0" max="120" value="${esc(p.age)}" data-act="age" data-key="${i}" aria-label="Věk"> let</label><span>${esc(passengerCategory(p))}</span>
+        ${S.pax.length > 1 ? `<button type="button" class="x" data-act="pax-del" data-key="${i}" aria-label="Odebrat ${i + 1}. cestujícího">${icon('x', 17)}</button>` : ''}</div>
+        <label class="pick-row">In Karta ČD <select data-act="pax-in" data-key="${i}">${[['', 'nemám'], ['25', 'sleva 25 %'], ['50', 'sleva 50 %']].map(([v, t]) => `<option value="${v}"${(p.inKarta || '') === v ? ' selected' : ''}>${t}</option>`).join('')}</select></label>
+        ${toggle('pax-isic', i, p.isic, 'ISIC', p.isic && Number(p.age) >= 26 ? 'Slevu dává jen do 26 let. Počítám cenu pro dospělého.' : 'Studentské jízdné do 26 let')}
+        ${toggle('pax-sk', i, p.skFree, 'Vlaky ZSSK zdarma', S.providersOn && !S.providersOn.has('ZSSK') && p.skFree ? 'Uplatní ji jen ZSSK. Zapněte ji v Dopravcích.' : 'Registrovaní studenti do 26 let a senioři od 62')}
+        ${toggle('pax-dt', i, p.dTicket, 'Deutschlandticket', 'Regionální vlaky, autobusy a MHD v Německu')}</fieldset>`).join('');
+    return `${rows}${S.pax.length < MAX_PAX ? `<button type="button" class="btn" data-act="pax-add">${icon('plus', 16)}Přidat cestujícího</button>` : ''}
+      <p class="hint-text">Cena je vždy za celou skupinu. ZSSK a ÖBB umějí cenu jen pro jednoho, ÖBB vždy pro dospělého bez slevy.</p>${passesSection()}`;
+  }
+
+  function passesSection() {
+    const systems = S.meta && S.meta.idsSystems ? S.meta.idsSystems : [];
+    if (!systems.length) return '';
+    const example = name => (systems.find(x => x.name === name) || {}).example || '';
+    const opt = (value, label, on) => `<option value="${esc(value)}"${on ? ' selected' : ''}>${esc(label)}</option>`;
+    const rows = S.passes.map((e, i) => `<div class="pass-row">
+        ${S.pax.length > 1 ? `<select data-act="pass-pax" data-key="${i}" aria-label="Komu předplatné patří">${opt('all', 'všichni', e.pax === 'all')}${S.pax.map((p, k) => opt(k, `${k + 1}. cestující`, e.pax === k)).join('')}</select>` : ''}
+        <select data-act="pass-sys" data-key="${i}" aria-label="Dopravní systém">${systems.map(x => opt(x.name, x.name, x.name === e.system)).join('')}</select>
+        <input type="text" value="${esc(e.zones)}" placeholder="zóny, např. ${esc(example(e.system))}" data-act="pass-zones" data-key="${i}" aria-label="Předplacené zóny" autocomplete="off">
+        <button type="button" class="x" data-act="pass-del" data-key="${i}" aria-label="Odebrat předplatné">${icon('x', 17)}</button></div>`).join('');
+    return `<section><h2>Předplatné MHD a krajů</h2>${rows}
+      <button type="button" class="btn" data-act="pass-add">${icon('plus', 16)}Přidat předplatné</button>
+      <p class="hint-text">Uvnitř svých zón jedete zdarma, počítám jen doplatek. Zóny oddělte čárkou, <strong>*</strong> znamená celou síť. Zónu zastávky ukazuje našeptávač.</p></section>`;
+  }
+
+  function waysSheet() {
+    const hacks = (S.meta ? S.meta.hacks : []).map(h => sw('hack:' + h.name, S.hacksOn.has(h.name), esc(h.label))).join('');
+    return `<p class="hint-text">Po odpovědi dopravců zkouším cestu poskládat levněji. Změny platí od dalšího hledání.</p>
+      ${S.connectionsOnly ? '<p class="note">Je zapnuté Jen jízdní řád, takže se teď ceny ani úspory nehledají.</p>' : ''}
+      <section><h2>Co zkoušet</h2>${hacks}</section>
+      <section><h2>Regionální vlaky</h2>${sw('regional', S.regional, 'V Německu a Rakousku jen regionální', 'Platí v nich Deutschlandticket, Einfach-Raus-Ticket a zemské jízdenky. Bez ICE, IC, EC, railjetů a nočních vlaků.')}</section>`;
+  }
+
+  const STATUS_ICON = { ok: 'check', error: 'triangle-alert', blocked: 'ban', empty: 'circle-slash', running: 'loader-circle' };
+
+  function sourcesSheet() {
+    if (!S.meta || !S.providersOn) return '<p>Načítám seznam dopravců…</p>';
+    const row = p => {
+      const on = S.providersOn.has(p.name), st = providerStatus(p.name);
+      const notes = [p.browser && (S.meta.playwright ? 'pomalejší, otevírá prohlížeč' : 'chybí prohlížeč Chromium'), !p.prices && !/bez cen/.test(p.label) && 'bez cen'].filter(Boolean);
+      const state = st ? `<em class="st is-${st.status}">${STATUS_ICON[st.status] ? icon(STATUS_ICON[st.status], 14, st.status === 'running' ? 'spin' : '') : ''}${esc(st.status === 'error' ? 'chyba' : st.detail)}</em>` : '';
+      return `<div class="source">${toggle('provider', p.name, on, esc(p.name), esc([p.label !== p.name && p.label, ...notes].filter(Boolean).join(', ')))}${state}</div>`;
+    };
+    const groups = (S.meta.regions || [{ key: '', label: 'Dopravci' }]).map(r => {
+      const list = S.meta.providers.filter(p => (p.region || '') === r.key);
+      if (!list.length) return '';
+      const n = list.filter(p => S.providersOn.has(p.name)).length;
+      return `<section><div class="region"><h2>${esc(r.label)}</h2><button type="button" class="link" data-act="prov-region" data-key="${esc(r.key)}">${n === list.length ? 'Vypnout všechny' : 'Zapnout všechny'}</button></div>${list.map(row).join('')}</section>`;
+    }).join('');
+    return `<div class="sheet-tools"><button type="button" class="btn" data-act="prov-fast">Jen rychlí</button><button type="button" class="btn" data-act="prov-all">Zapnout všechny</button></div>
+      <p class="hint-text">Dopravce, který trasu neobsluhuje, se hledání nezdrží. Ceny si pamatuju hodinu, aby se weby dopravců nepřetěžovaly.</p>${groups}`;
+  }
+
+  function settingsSheet() {
+    const theme = document.querySelector('meta[name="color-scheme"]').content;
+    const cfg = S.mcpConfig;
+    const code = (title, text, key) => `<h3>${title}</h3><pre>${esc(text)}</pre><button class="btn" type="button" data-act="mcp-copy" data-key="${key}">${icon('copy', 15)}Kopírovat</button>`;
+    return `<section><h2>Vzhled</h2>${seg('theme', theme === 'light dark' ? 'system' : theme, [['system', `Podle systému`], ['light', 'Světlý'], ['dark', 'Tmavý']], 'Vzhled')}</section>
+      <section><h2>Když něco nefunguje</h2><p class="hint-text">Soubor s diagnostikou obsahuje průběh posledního hledání. Pošlete ho místo snímků obrazovky.</p>
+        <div class="sheet-tools">${S.sid ? `<button class="btn" type="button" data-act="diag-download">${icon('download', 15)}Stáhnout diagnostiku</button>` : ''}<button class="btn" type="button" data-act="diag" aria-expanded="${S.diagOpen}">${S.diagOpen ? 'Skrýt' : 'Zobrazit'} diagnostiku</button></div>
+        ${S.diagOpen ? `<pre>${esc(diagText())}</pre><button class="btn" type="button" data-act="diag-copy">${icon('copy', 15)}Kopírovat</button>` : ''}</section>
+      <section><h2>Hledání z Clauda</h2><p class="hint-text">Vyhledávač jde připojit jako MCP server do Claude Desktop, Claude Code nebo Antigravity. Ve Windows stačí ve složce programu spustit <strong>Pripojit-Claude.bat</strong>, nastavení doplní sám.</p>
+        ${cfg ? code('Claude Desktop a Antigravity', JSON.stringify(cfg.stdio, null, 2), 'stdio') + code('Claude Code', cfg.claudeCodeCommand, 'claudeCode') + code('Streamable HTTP', `${cfg.http.startCommand}\n\n${JSON.stringify({ mcpServers: cfg.http.mcpServers }, null, 2)}`, 'http')
+          : '<button class="btn" type="button" data-act="mcp-show">Zobrazit nastavení</button>'}</section>`;
+  }
+
+  // Průběh rozhodování programu je dlouhý – stahuje se, jen když si ho někdo otevře.
+  async function loadTrace() {
+    if (!S.sid || !S.diagOpen) return;
+    const sid = S.sid;
+    try {
+      const data = await fetch(`/api/search/${sid}/trace`).then(r => r.json());
+      if (sid !== S.sid) return;
+      S.trace = data.trace || [];
+      renderSheet();
+    } catch (e) { /* diagnostika se obejde i bez něj */ }
+  }
+
+  function diagText() {
+    const lines = [];
+    const m = S.meta;
+    if (!m) return 'Nastavení ze serveru se nenačetlo – server neběží nebo neodpovídá.';
+    const v = m.version || {};
+    lines.push(v.fingerprint
+      ? `Verze serveru: větev ${v.branch || '?'}, commit ${v.commit || '?'}, otisk ${v.fingerprint}, spuštěn ${v.started || '?'}`
+      : 'Verze serveru: neznámá – běží starší verze programu (před přidáním diagnostiky). Zavřete všechna okna aplikace a spusťte ji znovu.');
+    if (S.staleServer) lines.push('POZOR: server byl mezitím vyměněn za jinou verzi – obnovte stránku (F5).');
+    if (v.log) lines.push(`Záznam serveru: ${v.log}`);
+    const names = m.providers.map(p => p.name);
+    lines.push(`Zdroje, které server zná: ${names.join(', ')}`);
+    const on = S.providersOn ? [...S.providersOn] : [];
+    lines.push(`Zapnuté zdroje: ${on.join(', ') || '–'}`);
+    const off = names.filter(n => !on.includes(n));
+    if (off.length) lines.push(`Vypnuté zdroje: ${off.join(', ')} (zapnete v panelu Dopravci)`);
+    lines.push(`Zapnuté hacky: ${S.hacksOn ? [...S.hacksOn].join(', ') || '–' : '–'}`);
+    const errors = Object.entries(m.loadErrors || {});
+    lines.push(errors.length ? `Moduly, které se nenačetly:\n${errors.map(([k, e]) => `  ${k}: ${e}`).join('\n')}` : 'Všechny moduly se načetly.');
+    lines.push(`Prohlížeč pro ZSSK a OneTicket (Playwright): ${m.playwright ? 'ano' : 'ne'}`);
+    if (S.data) {
+      const q = S.data.query || {};
+      lines.push('', `Poslední hledání: ${q.from} → ${q.to}, ${q.departure}${S.data.done ? '' : ' (běží)'}`);
+      for (const p of S.data.providers || []) {
+        lines.push(`  ${p.name}: ${p.status}${p.detail ? ` – ${p.detail}` : ''}${p.elapsed != null ? ` (${p.elapsed} s)` : ''}`);
+      }
+      for (const p of S.data.problems || []) lines.push(`  ! ${p.provider}: ${p.message}${p.raw ? ` [${p.raw}]` : ''}`);
+      lines.push(`  Spojení ze serveru: ${(S.data.journeys || []).length}`);
+      if (S.trace.length) {
+        lines.push('', 'Jak program přemýšlel (lomy jízdenek, dotazy na dopravce):');
+        for (const t of S.trace) lines.push(`  ${t}`);
+      }
+    }
+    if (S.clientError) lines.push(`Chyba v prohlížeči: ${S.clientError}`);
+    return lines.join('\n');
+  }
+
+  function uiSummary() {
+    const total = S.data ? S.data.journeys.length : 0;
+    const lines = [
+      `Zobrazeno ${visibleJourneys().length} z ${total} spojení, řazení ${S.sort}, měna ${S.cur}`,
+      `Filtry: druhy ${[...S.modes].join(', ') || '–'}, přestupy ${S.maxT}, rezerva +${S.buffer} min, pouze spojení (bez cen) ${S.connectionsOnly ? 'ano' : 'ne'}, jen s cenou ${S.onlyPriced ? 'ano' : 'ne'}, regionální ${S.regional ? 'ano' : 'ne'}, skrýt dražší i pomalejší ${S.pareto ? 'ano' : 'ne'}, skrýt horší se stejným odjezdem ${S.sameDep ? 'ano' : 'ne'}`,
+      `Skrytí dopravci: ${[...S.off].join(', ') || '–'}`,
+      `Zapnuté zdroje v prohlížeči: ${S.providersOn ? [...S.providersOn].join(', ') : '–'}`,
+      `Prohlížeč: ${navigator.userAgent}`,
+    ];
+    if (S.staleServer) lines.push('POZOR: server byl mezitím vyměněn za jinou verzi.');
+    if (S.clientError) lines.push(`Chyba v prohlížeči: ${S.clientError}`);
+    return lines.join('\n');
+  }
+
+  function downloadDiag() {
+    if (!S.sid) { toast('Nejdřív něco vyhledejte.'); return; }
+    const a = document.createElement('a');
+    a.href = `/api/search/${S.sid}/diagnostics.txt?ui=${encodeURIComponent(uiSummary())}`;
+    a.download = '';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+  }
+
   let toastTimer = null;
   function toast(text, ic = 'info') {
     const el = $('#toast');
@@ -1480,13 +1354,35 @@
 
   const ACTIONS = {
     mode(key) {
-      if (key === 'all') { S.modes = [...ALL_GROUPS]; return; }
-      let m = S.modes.length === ALL_GROUPS.length ? [key] : (S.modes.includes(key) ? S.modes.filter(x => x !== key) : [...S.modes, key]);
+      // Všechno zapnuté: první kliknutí vybere jen tenhle druh dopravy.
+      const m = S.modes.length === ALL_GROUPS.length ? [key] : S.modes.includes(key) ? S.modes.filter(x => x !== key) : [...S.modes, key];
       S.modes = m.length ? m : [...ALL_GROUPS];
     },
     'connections-only'() { S.connectionsOnly = !S.connectionsOnly; },
-    adv() { S.adv = !S.adv; if (S.adv) S.pass = false; },
-    pass() { S.pass = !S.pass; if (S.pass) S.adv = false; },
+    sheet(key) {
+      S.sheet = key;
+      renderSheet();
+      if (!sheet.open) sheet.showModal();
+      sheet.scrollTop = 0;
+      return false;
+    },
+    'sheet-close'() { sheet.close(); return false; },
+    filters() { S.filtersOpen = !S.filtersOpen; },
+    problems() { S.problemsOpen = !S.problemsOpen; },
+    day(key) {
+      const d = new Date(dayOf(S.data.query.departure) + 'T12:00');
+      d.setDate(d.getDate() + Number(key));
+      if (isoDate(d) < todayIso()) return false;
+      fDate.value = isoDate(d);
+      startSearch();
+      return false;
+    },
+    tip(key) { [fFrom.value, fTo.value] = TIPS[Number(key)]; startSearch(); return false; },
+    diag() { S.diagOpen = !S.diagOpen; loadTrace(); },
+    'mcp-show'() {
+      fetch('/api/mcp-config').then(r => r.json()).then(cfg => { S.mcpConfig = cfg; renderSheet(); }, () => toast('Nastavení se nepodařilo načíst.'));
+      return false;
+    },
     qdate(key) { fDate.value = key; },
     qtime(key) { fTime.value = key === 'now' ? nowTime() : key; },
     'recent-route'(key) {
@@ -1503,7 +1399,7 @@
     },
     calendar() { startCalendar(); return false; },
     'cal-cancel'() { cancelCalendar(); return false; },
-    'cal-close'() { closeCalendar(); renderModes(); renderCalendar(); return false; },
+    'cal-close'() { closeCalendar();  renderCalendar(); return false; },
     'cal-pick'(key) {
       fDate.value = key;
       const day = S.calData && S.calData.days && S.calData.days.find(d => d.date === key);
@@ -1522,18 +1418,11 @@
         S.hacksOn.has(name) ? S.hacksOn.delete(name) : S.hacksOn.add(name);
       } else { S[key] = !S[key]; }
     },
-    sort(key) { S.sort = key; },
+    sort(key) { S.sort = key; announce(); },
     carrier(key) { S.off.has(key) ? S.off.delete(key) : S.off.add(key); },
-    clear(key) {
-      if (key === 'modes') S.modes = [...ALL_GROUPS];
-      else if (key === 'maxT') S.maxT = 'any';
-      else if (key === 'buffer') S.buffer = 0;
-      else if (key === 'regional') { S.regional = false; if (S.data) toast('Regionální filtr vypnut – projeví se při dalším hledání.'); }
-      else S[key] = false;
-    },
-    reset() { S.modes = [...ALL_GROUPS]; S.maxT = 'any'; S.direct = false; S.buffer = 0; S.onlyPriced = false; S.off.clear(); },
+    reset() { S.modes = [...ALL_GROUPS]; S.maxT = 'any'; S.buffer = 0; S.onlyPriced = false; S.off.clear(); },
     'reset-all'() { ACTIONS.reset(); S.pareto = false; S.sameDep = false; },
-    'pax-add'() { if (S.pax.length < MAX_PAX) S.pax.push({ age: 26, isic: false, skFree: false, dTicket: false }); },
+    'pax-add'() { if (S.pax.length < MAX_PAX) S.pax.push({ age: 26, isic: false, skFree: false, dTicket: false, inKarta: '' }); },
     'pax-del'(key) {
       const k = Number(key);
       if (S.pax.length <= 1) return;
@@ -1548,7 +1437,6 @@
     'pax-isic'(key) { const p = S.pax[Number(key)]; if (p) p.isic = !p.isic; },
     'pax-sk'(key) { const p = S.pax[Number(key)]; if (p) p.skFree = !p.skFree; },
     'pax-dt'(key) { const p = S.pax[Number(key)]; if (p) p.dTicket = !p.dTicket; },
-    'prov-toggle'() { S.provOpen = !S.provOpen; },
     provider(key) { S.providersOn.has(key) ? S.providersOn.delete(key) : S.providersOn.add(key); },
     'prov-fast'() { S.providersOn = new Set(S.meta.providers.filter(p => !p.browser).map(p => p.name)); },
     'prov-region'(key) {
@@ -1560,6 +1448,7 @@
     disable(key) { S.providersOn.delete(key); toast(`${key} je vypnutý pro další hledání.`); },
     toggle(key) { S.open = S.open === key ? null : key; },
     'diag-download'() { downloadDiag(); return false; },
+    refresh() { startSearch(null, true); return false; },
     'diag-copy'() {
       navigator.clipboard.writeText(diagText()).then(() => toast('Diagnostika je ve schránce.'), () => toast('Kopírování se nepovedlo – označte text ručně.'));
       return false;
@@ -1594,18 +1483,11 @@
       return false;
     },
     stops(key) { S.stopsOpen.has(key) ? S.stopsOpen.delete(key) : S.stopsOpen.add(key); },
-    buy(key) {
-      const j = findJourney(key);
-      if (!j || !j.link) return false;
-      window.open(j.link, '_blank', 'noopener');
-      toast(`Otevírám web dopravce ${j.provider}…`, 'arrow-up-right');
-      return false;
-    },
   };
 
   document.addEventListener('click', ev => {
     const el = ev.target.closest('[data-act]');
-    if (!el || el.tagName === 'INPUT') return;
+    if (!el || el.tagName === 'INPUT' || el.tagName === 'SELECT') return;
     const act = ACTIONS[el.dataset.act];
     if (!act) return;
     ev.stopPropagation();
@@ -1622,17 +1504,19 @@
     }
     if (ev.key === 'Escape') {
       if (!sugBox.hidden) { closeSuggest(); return; }
-      if (S.pass || S.adv) { S.pass = false; S.adv = false; renderControls(); return; }
-    }
-    if ((ev.key === 'Enter' || ev.key === ' ') && ev.target.matches('.jr-head')) {
-      ev.preventDefault();
-      ACTIONS.toggle(ev.target.dataset.key);
-      renderResults();
     }
   });
   document.addEventListener('change', ev => {
     const el = ev.target;
-    if (el.dataset.act === 'seg') {
+    if (el.dataset.key === 'theme') {
+      // Bez uložené hodnoty stránka následuje systém.
+      const pinned = el.value !== 'system';
+      document.querySelector('meta[name="color-scheme"]').content = pinned ? el.value : 'light dark';
+      try { pinned ? localStorage.setItem('vs.theme', el.value) : localStorage.removeItem('vs.theme'); } catch (e) { /* jen pohodlí */ }
+    } else if (el.dataset.act === 'pax-in') {
+      const p = S.pax[Number(el.dataset.key)];
+      if (p) p.inKarta = el.value;
+    } else if (el.dataset.act === 'seg') {
       S[el.dataset.key] = el.dataset.key === 'buffer' ? Number(el.value) : el.value;
     } else if (el.dataset.act === 'age') {
       const v = Math.max(0, Math.min(120, parseInt(el.value, 10) || 0));
@@ -1656,13 +1540,16 @@
   fTime.addEventListener('change', renderQuickBar);
   $('#cancel-btn').addEventListener('click', cancelSearch);
   $('#swap-btn').addEventListener('click', () => { const a = fFrom.value; fFrom.value = fTo.value; fTo.value = a; });
-  $('#theme-btn').addEventListener('click', () => {
-    const root = document.documentElement;
-    const dark = root.dataset.theme === 'dark' || (!root.dataset.theme && matchMedia('(prefers-color-scheme: dark)').matches);
-    root.dataset.theme = dark ? 'light' : 'dark';
-    try { localStorage.setItem('vs.theme', root.dataset.theme); } catch (e) { /* jen pohodlí */ }
-    renderHeader();
-  });
+  sheet.addEventListener('close', () => { S.sheet = null; $('#sheet-body').vsHtml = null; });
+  // Klik vedle panelu ho zavře i tam, kde prohlížeč nezná closedby.
+  if (!('closedBy' in HTMLDialogElement.prototype)) {
+    const outside = e => { const b = sheet.getBoundingClientRect(); return e.clientX < b.left || e.clientX > b.right || e.clientY < b.top || e.clientY > b.bottom; };
+    let pressed = false;
+    sheet.addEventListener('pointerdown', e => { pressed = outside(e); });
+    sheet.addEventListener('pointerup', e => { if (pressed && outside(e)) sheet.close(); });
+  }
+  let resizeTimer = null;
+  window.addEventListener('resize', () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(renderResults, 150); });
 
   // Server se sám ukončí, když se prohlížeč delší dobu neozve.
   // Ping zároveň hlídá verzi: když spouštěč vymění server za novější (po
@@ -1672,11 +1559,9 @@
       const mine = S.meta && S.meta.version && S.meta.version.fingerprint;
       if (!mine || !r.version || r.version === mine) return;
       if (!S.searching && !S.calLoading) location.reload();
-      else if (!S.staleServer) { S.staleServer = true; toast('Program byl aktualizován – po hledání obnovte stránku (F5).'); renderDiag(); }
+      else if (!S.staleServer) { S.staleServer = true; toast('Program byl aktualizován – po hledání obnovte stránku (F5).'); }
     }).catch(() => {});
   }, 20000);
-  $('#diag').addEventListener('toggle', renderDiag);
-  if ($('#mcp-box')) $('#mcp-box').addEventListener('toggle', renderMcp);
 
   // ---- start ---------------------------------------------------------------
   initForm();
@@ -1694,6 +1579,10 @@
       'EuropeanSleeper', 'CFR', 'SŽ', 'HŽPP', 'LeoExpress', 'IDS', 'Plánovač', 'MHD', 'TCDD'];
     if (saved) meta.providers.filter(p => p.default && (Array.isArray(known) ? !known.includes(p.name) : added.includes(p.name)))
       .forEach(p => S.providersOn.add(p.name));
+    // ČD dřív potřebovaly prohlížeč a ve výchozím výběru nebyly; teď odpovídají
+    // přímo za pár sekund – jednou je zapneme i uloženému výběru.
+    if (saved && names.includes('ČD') && !store.get('cdHttpOffered', false)) S.providersOn.add('ČD');
+    store.set('cdHttpOffered', true);
     store.set('providersKnown2', names);
     persistOptions();
     render();

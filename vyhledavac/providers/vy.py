@@ -21,7 +21,8 @@ a bez klíče:
   a časem o minutu po posledním odjezdu (tak to dělá web);
 * ``POST /api/offer/offer`` – ceny ``{"itineraryIds": […], "passengers":
   [{"age": 35, "interrailCode": "", "categories": []}], "addons": [],
-  "promotionCode": "", "isRoundTrip": false, "currency": "nok", "userId": ""}``.
+  "promotionCode": "", "isRoundTrip": false, "currency": "nok", "userId": "",
+  "isTicketForOthers": false}``.
   Pro každý itinerář ``minimumPrice`` (v øre, ``amountInMonetaryUnit`` v NOK)
   – **nejlevnější cena za celou skupinu** – a ``segmentOffers[].groups``
   (Non-flexible / Flexible / Fully flexible tickets s ``fromPrice``).
@@ -351,7 +352,8 @@ def offer_body(itinerary_ids: list[str], query: SearchQuery) -> dict[str, Any]:
         oldest = max(passengers, key=lambda p: p["age"])
         oldest["age"] = CHILD_AGE
     return {"itineraryIds": itinerary_ids, "passengers": passengers, "addons": [], "promotionCode": "",
-            "isRoundTrip": False, "currency": "nok", "userId": ""}
+            "isRoundTrip": False, "currency": "nok", "userId": "",
+            "isTicketForOthers": False}
 
 
 def passenger_note(query: SearchQuery) -> str:

@@ -5,6 +5,7 @@ Dopravci jsou falešní, nic nesahá na síť ani na prohlížeč.
 
 from __future__ import annotations
 
+import asyncio
 import datetime as dt
 import json
 import threading
@@ -313,3 +314,65 @@ def test_cd_skips_places_without_railway():
 
     assert without_rail("Domanín, Vrchy")
     assert not without_rail("Třeboň") and not without_rail("Praha") and not without_rail("Wien")
+
+
+def test_snapshots_are_throttled_but_the_last_one_always_arrives():
+    """Deset odpovědí naráz = nejvýš dva snímky; konec se pošle hned."""
+    s = session(("RegioJet", "FlixBus"))
+    start = s.version
+
+    async def burst():
+        for _ in range(10):
+            s.on_partial(ProviderResult(provider="RegioJet", journeys=[]))
+        quick = s.version
+        await asyncio.sleep(web.PUBLISH_EVERY + 0.1)
+        assert quick - start <= 1 and s.version - quick <= 1
+        s.on_partial(ProviderResult(provider="FlixBus", journeys=[]))
+        s.finish()
+
+    asyncio.run(burst())
+    data = snapshot(s)
+    assert data["done"] and [p["status"] for p in data["providers"]] == ["empty", "empty"]
+
+
+def test_in_karta_reaches_the_query():
+    q = web.parse_query({"from": "Praha", "to": "Brno", "passengers": [{"age": 30, "inKarta": 50}, {"age": 30, "inKarta": "25"}]})
+    assert [p.cards for p in q.passengers] == [(DiscountCard.CZ_IN_50,), (DiscountCard.CZ_IN_25,)]
+
+
+def test_cheaper_combinations_appear_before_all_hacks_finish():
+    s = web.SearchSession(query(), ["RegioJet"], ["split_ticket", "idos_complete"])
+    s.on_partial(ProviderResult(provider="RegioJet", journeys=[make_journey(provider="RegioJet", price=500)]))
+    s.on_hack("split_ticket", [make_journey(provider="ČD + ÖBB", price=300, dep=at(9))], True)
+    data = snapshot(s)
+    assert [j["price"] for j in data["journeys"]] == [500.0, 300.0]
+    assert data["hacks"] == {"done": 1, "total": 2} and not data["done"]
+
+
+def test_answer_from_memory_is_not_a_problem():
+    from vyhledavac.memory import MEMORY_NOTE
+
+    s = session()
+    s.on_partial(ProviderResult(provider="RegioJet", journeys=[make_journey(provider="RegioJet", price=240)],
+                                cached=True, notes=[f"{MEMORY_NOTE} (před 2 min)"]))
+    data = snapshot(s)
+    status = next(p for p in data["providers"] if p["name"] == "RegioJet")
+    assert "z paměti" in status["detail"] and "výhradou" not in status["detail"]
+    assert data["problems"] == []
+
+
+def test_same_price_prefers_the_carrier_over_idos():
+    from vyhledavac.filters.builtin import Deduplicate
+
+    idos = make_journey(provider="IDS", dep=at(9), arr=at(11), price=619)
+    direct = make_journey(provider="RegioJet", dep=at(9), arr=at(11), price=619)
+    for pair in ([idos, direct], [direct, idos]):
+        assert [j.provider for j in Deduplicate().apply(pair, query())] == ["RegioJet"]
+
+
+def test_bare_main_station_gets_its_city():
+    from vyhledavac.transitous import stop_name
+
+    assert stop_name({"name": "Hlavní nádraží", "lat": 49.19035, "lon": 16.612343}) == "Brno hl.n."
+    assert stop_name({"name": "Hlavní nádraží"}) == "Hlavní nádraží"
+    assert stop_name({"name": "Břeclav, autobusové nádraží", "lat": 48.75, "lon": 16.89}).startswith("Břeclav")

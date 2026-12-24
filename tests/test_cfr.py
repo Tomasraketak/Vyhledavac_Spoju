@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from vyhledavac.errors import StationNotFoundError
+from vyhledavac.errors import BlockedError, StationNotFoundError
 from vyhledavac.models import DEFAULT_TZ, FareStatus, Mode, Passenger, SearchQuery
 from vyhledavac.providers import cfr
 
@@ -97,6 +97,8 @@ async def test_live_search():
         start = dt.datetime.now(DEFAULT_TZ).replace(hour=6, minute=0, second=0, microsecond=0) + dt.timedelta(days=3)
         journeys = await provider.search(SearchQuery(origin="București Nord", destination="Brașov",
                                                      departure=start, window=dt.timedelta(hours=4)))
+    except BlockedError as exc:              # reCAPTCHA (typicky z IP datacentra) – neobcházíme ji
+        pytest.skip(exc.message)
     finally:
         await provider.aclose()
     assert journeys and any(j.price is not None for j in journeys)

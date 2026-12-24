@@ -1,16 +1,17 @@
-"""Odolný asynchronní HTTP klient.
+"""Odolný a ohleduplný asynchronní HTTP klient.
 
-Tohle je hlavní obrana proti antibot ochraně. Většinu dopravců vůbec
-nemusíme scrapovat prohlížečem – jejich vlastní frontend volá JSON API a
-to samé umíme zavolat i my. Aby nás ochrana nevyhodila, klient:
+Většinu dopravců vůbec nemusíme scrapovat prohlížečem – jejich vlastní
+frontend volá JSON API a to samé umíme zavolat i my. Klient přitom:
 
-* posílá kompletní a konzistentní sadu hlaviček skutečného prohlížeče
-  (včetně ``sec-ch-ua`` / ``Sec-Fetch-*``), ne jen ``User-Agent``;
 * drží cookies napříč požadavky, takže se chová jako jedna relace;
-* omezuje souběh a drží minimální rozestup mezi požadavky na stejný host;
-* pozná blokaci (403, captcha, Cloudflare/DataDome stránka) a odliší ji od
-  běžné chyby, aby engine mohl zareagovat jinak než slepým opakováním;
-* opakuje s exponenciálním backoffem a jitterem a respektuje ``Retry-After``.
+* omezuje souběh a rozestup požadavků na dopravce – **společně pro všechna
+  hledání v procesu** (``shared_limiter``), ne pro každé zvlášť;
+* pozná odmítnutí (403, captcha, stránka Cloudflare/DataDome) a **neopakuje
+  ho**: dřív se tentýž dotaz poslal třikrát s jinou identitou, což dopravce
+  jen zatěžovalo. Po druhém odmítnutí v řadě si od hostitele dá pauzu
+  (``CoolDown``), která se s každým dalším odmítnutím prodlužuje;
+* dočasné chyby (síť, 5xx, 429) opakuje s exponenciálním backoffem
+  a respektuje ``Retry-After``.
 """
 
 from __future__ import annotations
@@ -19,8 +20,10 @@ import asyncio
 import logging
 import random
 import time
+import weakref
 from dataclasses import dataclass, field
 from typing import Any, Mapping
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -120,20 +123,97 @@ class HostLimiter:
             self._last = time.monotonic()
 
 
+#: Limity sdílené všemi hledáními: smyčka → jméno dopravce → ``HostLimiter``.
+#: (Zámky asyncio patří jedné smyčce, proto se dělí i podle ní.)
+_LIMITERS: "weakref.WeakKeyDictionary[Any, dict[str, HostLimiter]]" = weakref.WeakKeyDictionary()
+
+
+def shared_limiter(name: str, *, min_interval: float, concurrency: int) -> HostLimiter:
+    """Jeden limit na dopravce pro celý proces – dvě karty prohlížeče nebo
+    kalendář cen spolu s hledáním tak dopravce nezatíží dvojnásobně."""
+    try:
+        loop: Any = asyncio.get_running_loop()
+    except RuntimeError:
+        return HostLimiter(min_interval=min_interval, concurrency=concurrency)
+    return _LIMITERS.setdefault(loop, {}).setdefault(
+        name, HostLimiter(min_interval=min_interval, concurrency=concurrency))
+
+
+class CoolDown:
+    """Přestávka po odmítnutí. Druhé odmítnutí v řadě hostitele na minutu
+    odstaví, každé další přestávku zdvojnásobí (nejvýš čtvrt hodiny); první
+    úspěšná odpověď počítadlo vynuluje. Odstavený hostitel nedostane **žádný**
+    dotaz – uživatel se hned dozví proč a dopravce má klid."""
+
+    THRESHOLD = 2
+    BASE = 60.0
+    MAX = 15 * 60.0
+
+    def __init__(self) -> None:
+        self._strikes: dict[tuple[str, str], int] = {}
+        self._until: dict[tuple[str, str], float] = {}
+
+    def remaining(self, provider: str, host: str) -> float:
+        return max(0.0, self._until.get((provider, host), 0.0) - time.monotonic())
+
+    def refused(self, provider: str, host: str) -> None:
+        key = (provider, host)
+        strikes = self._strikes[key] = self._strikes.get(key, 0) + 1
+        if strikes >= self.THRESHOLD:
+            self.pause(provider, host, self.BASE * 2 ** (strikes - self.THRESHOLD))
+
+    def pause(self, provider: str, host: str, seconds: float) -> None:
+        key = (provider, host)
+        until = time.monotonic() + min(max(seconds, 1.0), self.MAX)
+        self._until[key] = max(until, self._until.get(key, 0.0))
+        log.info("%s: %s má pauzu %.0f s", provider, host, until - time.monotonic())
+
+    def ok(self, provider: str, host: str) -> None:
+        self._strikes.pop((provider, host), None)
+        self._until.pop((provider, host), None)
+
+    def paused(self) -> dict[str, float]:
+        """Dopravci, kteří mají právě přestávku → kolik sekund ještě."""
+        out: dict[str, float] = {}
+        for provider, host in list(self._until):
+            left = self.remaining(provider, host)
+            if left > 0:
+                out[provider] = max(left, out.get(provider, 0.0))
+        return out
+
+    def clear(self) -> None:
+        self._strikes.clear()
+        self._until.clear()
+
+
+#: Přestávky dopravců společné pro celý proces.
+COOL_DOWN = CoolDown()
+
+
 def build_headers(
     profile: Mapping[str, str],
     *,
     language: str = "cs",
     json_api: bool = True,
     referer: str | None = None,
+    plain: bool = False,
 ) -> dict[str, str]:
-    """Hlavičky, které spolu drží – tak, jak je posílá skutečný prohlížeč."""
+    """Hlavičky, které spolu drží – tak, jak je posílá skutečný prohlížeč.
+
+    ``plain`` = obyčejný klient bez hlaviček prohlížeče. Některá API (SJ)
+    odmítnou právě „Chrome“, který se jako Chrome nechová, a poctivému
+    klientovi normálně odpoví.
+    """
     accept_language = {
         "cs": "cs-CZ,cs;q=0.9,sk;q=0.8,en;q=0.7",
         "sk": "sk-SK,sk;q=0.9,cs;q=0.8,en;q=0.7",
         "de": "de-AT,de;q=0.9,en;q=0.7",
         "en": "en-US,en;q=0.9",
     }.get(language, "cs-CZ,cs;q=0.9,en;q=0.7")
+
+    if plain:
+        return {"Accept": "application/json, text/plain, */*" if json_api else "*/*",
+                "Accept-Language": accept_language, "Accept-Encoding": ACCEPT_ENCODING}
 
     headers = {
         "User-Agent": profile["user_agent"],
@@ -170,6 +250,15 @@ def looks_blocked(status: int, body: str) -> bool:
     return False
 
 
+#: Tyto kódy ``looks_blocked`` hlásí jako blokaci, ale často jde o vypršelou
+#: relaci nebo změnu API – přestávku kvůli nim nenařizujeme.
+_NOT_A_REFUSAL = frozenset({401, 405, 409})
+
+
+def _duration(seconds: float) -> str:
+    return f"{seconds:.0f} s" if seconds < 90 else f"{seconds / 60:.0f} min"
+
+
 class HttpClient:
     """Obálka nad ``httpx.AsyncClient`` s retry, limity a detekcí blokace."""
 
@@ -184,6 +273,9 @@ class HttpClient:
         proxy: str | None = None,
         profile: Mapping[str, str] | None = None,
         verify: bool | str = True,
+        plain: bool = False,
+        accept_encoding: str | None = None,
+        cool_down: CoolDown | None = None,
     ) -> None:
         self.provider = provider
         self.language = language
@@ -193,6 +285,9 @@ class HttpClient:
         self._timeout = timeout
         self._proxy = proxy
         self._verify = verify
+        self.plain = plain
+        self.accept_encoding = accept_encoding
+        self.cool_down = cool_down if cool_down is not None else CoolDown()
         self._client: httpx.AsyncClient | None = None
 
     async def __aenter__(self) -> "HttpClient":
@@ -209,7 +304,7 @@ class HttpClient:
             self._client = httpx.AsyncClient(
                 timeout=httpx.Timeout(self._timeout, connect=10.0),
                 follow_redirects=True,
-                headers=build_headers(self.profile, language=self.language),
+                headers=self._headers(),
                 proxy=self._proxy,
                 verify=self._verify,
                 # http2 vyžaduje balíček h2; bez něj httpx spadne při startu.
@@ -221,18 +316,17 @@ class HttpClient:
             await self._client.aclose()
             self._client = None
 
-    def rotate_identity(self) -> None:
-        """Vybere jiný profil prohlížeče a zahodí cookies.
+    def _headers(self, *, json_api: bool = True, referer: str | None = None) -> dict[str, str]:
+        headers = build_headers(self.profile, language=self.language, json_api=json_api,
+                                referer=referer, plain=self.plain)
+        if self.accept_encoding:
+            headers["Accept-Encoding"] = self.accept_encoding
+        return headers
 
-        Volá se po blokaci – pokračovat se stejným otiskem nemá smysl.
-        """
-        others = [p for p in BROWSER_PROFILES if p["user_agent"] != self.profile.get("user_agent")]
-        self.profile = dict(random.choice(others or BROWSER_PROFILES))
+    def new_session(self) -> None:
+        """Zahodí cookies – další dotaz začne novou relaci."""
         if self._client is not None:
             self._client.cookies.clear()
-            for stale in ("sec-ch-ua", "sec-ch-ua-mobile", "sec-ch-ua-platform"):
-                self._client.headers.pop(stale, None)
-            self._client.headers.update(build_headers(self.profile, language=self.language))
 
     async def request(
         self,
@@ -245,31 +339,37 @@ class HttpClient:
         data: Any = None,
         referer: str | None = None,
         expect_json: bool = True,
+        attempts: int | None = None,
     ) -> httpx.Response:
-        """Provede požadavek s opakováním. Vyhazuje ``ProviderError`` potomky."""
+        """Provede požadavek s opakováním. Vyhazuje ``ProviderError`` potomky.
+
+        ``attempts`` přebije počet pokusů (API, kde 5xx znamená „nic nenalezeno“)."""
+        attempts = max(1, attempts or self.retry.attempts)
         await self.start()
         assert self._client is not None
 
+        host = urlsplit(url).netloc
+        left = self.cool_down.remaining(self.provider, host)
+        if left > 0:
+            raise BlockedError(self.provider, f"dopravce teď dotazy odmítá – dáváme mu pauzu, další pokus "
+                                              f"nejdřív za {_duration(left)}")
+        merged = self._headers(json_api=expect_json, referer=referer)
+        if headers:
+            merged.update(headers)
+
         last_exc: Exception | None = None
         slept_for_retry = False
-        for attempt in range(self.retry.attempts):
+        for attempt in range(attempts):
             if attempt and not slept_for_retry:
                 delay = self.retry.delay_for(attempt - 1)
                 log.debug("%s: pokus %d/%d za %.1fs", self.provider,
-                          attempt + 1, self.retry.attempts, delay)
+                          attempt + 1, attempts, delay)
                 await asyncio.sleep(delay)
             slept_for_retry = False
 
-            # Hlavičky skládáme pro každý pokus znovu, aby se po rotate_identity()
-            # opravdu použil nový profil (UA + sec-ch-ua).
-            merged = dict(build_headers(self.profile, language=self.language,
-                                        json_api=expect_json, referer=referer))
-            if headers:
-                merged.update(headers)
-
-            await self.limiter.wait()
             try:
                 async with self.limiter.semaphore():
+                    await self.limiter.wait()
                     response = await self._client.request(
                         method, url, headers=merged, params=params,
                         json=json_body, data=data,
@@ -283,9 +383,12 @@ class HttpClient:
             if response.status_code == 429:
                 retry_after = _parse_retry_after(response.headers.get("Retry-After"))
                 last_exc = RateLimitedError(self.provider, "rate limit (429)", retry_after)
-                self.rotate_identity()
-                if attempt + 1 < self.retry.attempts:
-                    wait = min(retry_after, self.retry.max_delay) if retry_after is not None else self.retry.delay_for(attempt)
+                if retry_after is not None and retry_after > self.retry.max_delay:
+                    # řekli si o delší pauzu, než má smysl čekat – dodržíme ji
+                    self.cool_down.pause(self.provider, host, retry_after)
+                    raise last_exc
+                if attempt + 1 < attempts:
+                    wait = retry_after if retry_after is not None else self.retry.delay_for(attempt)
                     await asyncio.sleep(wait)
                     slept_for_retry = True
                 continue
@@ -298,12 +401,10 @@ class HttpClient:
                     body_preview = ""
 
             if looks_blocked(response.status_code, body_preview):
-                last_exc = BlockedError(
-                    self.provider,
-                    f"blokováno ochranou (HTTP {response.status_code})",
-                )
-                self.rotate_identity()
-                continue
+                # Odmítnutí se neopakuje: stejný dotaz dopadne stejně a jen přidá zátěž.
+                if response.status_code not in _NOT_A_REFUSAL:
+                    self.cool_down.refused(self.provider, host)
+                raise BlockedError(self.provider, f"blokováno ochranou (HTTP {response.status_code})")
 
             if response.status_code >= 500:
                 last_exc = TransientProviderError(
@@ -318,6 +419,7 @@ class HttpClient:
                     f"HTTP {response.status_code}: {body_preview[:200]}",
                 )
 
+            self.cool_down.ok(self.provider, host)
             return response
 
         raise last_exc or TransientProviderError(self.provider, "vyčerpány pokusy")

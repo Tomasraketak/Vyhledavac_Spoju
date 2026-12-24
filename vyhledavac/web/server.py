@@ -19,6 +19,7 @@ Server poslouchá jen na ``127.0.0.1``. Když se prohlížeč déle než
 from __future__ import annotations
 
 import argparse
+import asyncio
 import datetime as dt
 import json
 import logging
@@ -37,8 +38,9 @@ from typing import Any
 
 from .. import calendar_scan, stations
 from ..browser import playwright_available
-from ..engine import SearchEngine
+from ..engine import SearchEngine, drop_priced_duplicates
 from ..hacks.ids_ticket import PASS_EXAMPLES, SYSTEMS as IDS_SYSTEMS
+from ..memory import MEMORY_NOTE, SHARED
 from ..trace import collect as collect_trace
 from ..filters.base import FilterPipeline
 from ..models import (
@@ -114,6 +116,10 @@ def _skip_detail(reason: str | None) -> str:
     return "jen zahraničí"
 
 
+#: Nejkratší rozestup snímků posílaných do prohlížeče (s).
+PUBLISH_EVERY = 0.3
+
+
 # ---------------------------------------------------------------------------
 #  Jedno hledání
 # ---------------------------------------------------------------------------
@@ -131,12 +137,19 @@ class SearchSession:
         self.snapshot = "{}"
         self.done = False
         self.future = None
+        self._published = 0.0
+        self._scheduled = False
         self.live: dict[str, list[Journey]] = {}
+        #: Co už našly travel hacky (jméno → spoje) a které doběhly.
+        self.combos: dict[str, list[Journey]] = {}
+        self.hacks_done: set[str] = set()
         self.final: SearchResult | None = None
         self.status: dict[str, dict[str, Any]] = {
             name: {"name": name, "status": "running", "detail": "hledám…"} for name in providers
         }
         self.problems: list[dict[str, Any]] = []
+        #: Zeptat se dopravců znovu, i když ceny z poslední hodiny známe.
+        self.fresh = False
         #: úvahy hacků (``vyhledavac.trace``) – kde se zkoušely lomy, u koho, co vyšlo
         self.trace: list[str] = []
         if not query.connections_only:
@@ -184,7 +197,9 @@ class SearchSession:
             if self.done:
                 return
             name = result.provider
-            entry: dict[str, Any] = {"name": name, "elapsed": round(result.elapsed, 1)}
+            # odpověď z paměti není potíž – ukazuje se u dopravce jako „z paměti“
+            notes = [n for n in result.notes if not n.startswith(MEMORY_NOTE)]
+            entry: dict[str, Any] = {"name": name, "elapsed": round(result.elapsed, 1), "cached": result.cached}
             if result.skipped:
                 entry.update(status="empty", detail=_skip_detail(result.error))
                 self.live.pop(name, None)
@@ -201,15 +216,28 @@ class SearchSession:
             else:
                 self.live[name] = list(result.journeys)
                 if result.journeys:
-                    extra = " · s výhradou" if result.notes else ""
+                    extra = " · s výhradou" if notes else ""
                     entry.update(status="ok", count=len(result.journeys),
-                                 detail=f"{len(result.journeys)} spojů · {result.elapsed:.0f} s{extra}")
+                                 detail=f"{len(result.journeys)} spojů · "
+                                        + ("z paměti" if result.cached else f"{result.elapsed:.0f} s") + extra)
                 else:
                     entry.update(status="empty", detail="nic nenašel")
-                for note in result.notes:
+                for note in notes:
                     self._problem(name, note, "soft")
             self.status[name] = entry
             self.publish()
+
+    def on_hack(self, name: str, journeys: list[Journey], done: bool) -> None:
+        """Levnější kombinace ukazujeme hned, ne až doběhnou všechny hacky."""
+        with self.cond:
+            if self.done:
+                return
+            fresh = len(journeys) != len(self.combos.get(name, ()))
+            self.combos[name] = list(journeys)
+            if done:
+                self.hacks_done.add(name)
+            if fresh or done:
+                self.publish()
 
     def on_done(self, result: SearchResult) -> None:
         with self.cond:
@@ -252,13 +280,39 @@ class SearchSession:
         pool = [j for name in self.providers for j in self.live.get(name, [])]
         if not pool:
             return []
+        if self.combos:
+            pool = drop_priced_duplicates(pool + [j for found in self.combos.values() for j in found])
         server_pipe, _ = _pipelines()
         pool = sort_journeys(pool, by="departure")
         pool = server_pipe.apply(pool, self.query)
         return sort_journeys(pool, by="departure")
 
     def publish(self, cancelled: bool = False) -> None:
+        """Nový snímek pro prohlížeč – nejvýš jeden za ``PUBLISH_EVERY`` s.
+
+        Snímek je celý stav (stovky spojů); když odpoví deset dopravců naráz,
+        stačí ho sestavit jednou. Konec hledání se posílá hned.
+        """
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            loop = None                   # mimo asyncio vlákno (start, zrušení)
+        wait = self._published + PUBLISH_EVERY - time.monotonic()
+        if loop is None or self.done or wait <= 0:
+            self._build(cancelled)
+        elif not self._scheduled:
+            self._scheduled = True
+            loop.call_later(wait, self._late_publish)
+
+    def _late_publish(self) -> None:
         with self.cond:
+            self._scheduled = False
+            if not self.done:             # konečný snímek už odešel
+                self._build()
+
+    def _build(self, cancelled: bool = False) -> None:
+        with self.cond:
+            self._published = time.monotonic()
             journeys = self.journeys()
             if journeys:
                 _, pareto_pipe = _pipelines()
@@ -284,9 +338,9 @@ class SearchSession:
                           "trainsOnly": query.trains_only,
                           "connectionsOnly": query.connections_only},
                 "providers": [self.status[name] for name in self.providers],
+                "hacks": {"done": len(self.hacks_done), "total": len(self.hacks)},
                 "problems": list(self.problems),
                 "journeys": items,
-                "trace": self.trace[-TRACE_LINES:],
             }
             text = json.dumps(payload, ensure_ascii=False)
             self.snapshot = text
@@ -428,6 +482,7 @@ class WebApp:
                 if not old.done:
                     self.cancel(old)
             session = SearchSession(query, providers, hacks, unknown)
+            session.fresh = bool(body.get("fresh"))
             self.sessions[session.id] = session
             for stale in list(self.sessions)[:-6]:
                 self.sessions.pop(stale, None)
@@ -460,12 +515,13 @@ class WebApp:
         if session.query.trains_only:
             filters.insert(1, ("only_modes", {"modes": [Mode.TRAIN.value]}))
         engine = SearchEngine.build(session.providers, filter_spec=filters,
-                                    hack_names=session.hacks)
+                                    hack_names=session.hacks, memory=SHARED)
         try:
             with collect_trace(session.trace):
                 result = await engine.search(
                     session.query, on_partial=session.on_partial, on_progress=session.on_progress,
-                    sort_by="departure", enable_hacks=bool(session.hacks))
+                    on_hack=session.on_hack,
+                    sort_by="departure", enable_hacks=bool(session.hacks), fresh=session.fresh)
             session.on_done(result)
         except Exception as exc:  # noqa: BLE001 - i tohle musí skončit v UI
             log.exception("hledání selhalo")
@@ -494,9 +550,6 @@ class WebApp:
         session.finish(cancelled=True)
 
 
-#: Kolik řádků úvah posílat do prohlížeče (Diagnostika).
-TRACE_LINES = 3000
-
 #: Skupiny dopravců ve webovém rozhraní, v tomto pořadí.
 REGIONS = [("cz", "Česko"), ("central", "Střední Evropa"), ("east", "Východní Evropa"),
            ("west", "Západní Evropa"), ("north", "Severní Evropa")]
@@ -506,6 +559,7 @@ _REGION_OF_COUNTRY = {
     "BA": "east", "ME": "east", "MK": "east", "AL": "east", "MD": "east", "GR": "east",
     "FR": "west", "BE": "west", "NL": "west", "LU": "west", "CH": "west", "IT": "west", "ES": "west",
     "PT": "west", "GB": "west", "IE": "west",
+    "TR": "east", "EE": "north", "LV": "north", "LT": "north",
     "NO": "north", "SE": "north", "DK": "north", "FI": "north", "IS": "north",
 }
 
@@ -561,6 +615,8 @@ def _passenger(item: dict[str, Any]) -> Passenger:
         raise ValueError("Věk musí být mezi 0 a 120.")
     cards = tuple(card for card, on in ((DiscountCard.ISIC, item.get("isic")),
                                         (DiscountCard.SK_FREE, item.get("skFree")),
+                                        (DiscountCard.CZ_IN_25, str(item.get("inKarta")) == "25"),
+                                        (DiscountCard.CZ_IN_50, str(item.get("inKarta")) == "50"),
                                         (DiscountCard.DE_DEUTSCHLANDTICKET, item.get("dTicket"))) if on)
     return Passenger(age=age, cards=cards, passes=_passes(item.get("passes")))
 
@@ -658,6 +714,11 @@ class Handler(BaseHTTPRequestHandler):
             ui = (params.get("ui") or [""])[0][:20000]
             text = diagnostics.report(session, version.describe(), ui, str(log_path()))
             return self._download(text, diagnostics.filename(session.query))
+        if path.startswith("/api/search/") and path.endswith("/trace"):
+            session = self._session(path.split("/")[3])
+            if session is None:
+                return self._json({"error": "neznámé hledání"}, 404)
+            return self._json({"trace": list(session.trace)[-3000:]})
         if path.startswith("/api/search/") and path.endswith("/events"):
             session = self._session(path.split("/")[3])
             if session is None:

@@ -196,6 +196,10 @@ class RegioJetProvider(HttpProvider):
         # API zbytečně tlačili. Berou se ty v časovém okně dotazu.
         in_window = [r for r in routes if _in_window(r, query)]
         detail_budget = int(self.options.get("detail_limit", 8))
+        if query.price_limit:
+            detail_budget = min(detail_budget, query.price_limit)
+        # ceny známe hned, zastávky se doplní – uživatel nečeká na detaily
+        self.publish([j for j in (self._to_journey(r, query, None) for r in in_window) if j is not None])
         details = await self._fetch_details(in_window[:detail_budget])
 
         journeys: list[Journey] = []

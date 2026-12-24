@@ -114,6 +114,20 @@ def pick_foreign(items: list[dict], country: str) -> str | None:
     return None
 
 
+def pick_town(items: list[dict], name: str) -> str | None:
+    """„Písek“ → „Písek; okres Písek“: obcí toho jména je víc a holé jméno IDOS
+    tiše odmítne. Našeptávač dává na první místo tu nejvýznamnější."""
+    from .normalize import normalize
+
+    for item in items:
+        text = str(item.get("selectedText") or "")
+        base, _, district = text.partition("; ")
+        if (district.startswith("okres ") and normalize(base) == normalize(name)
+                and str(item.get("description") or "").lower().startswith("obec")):
+            return text
+    return None
+
+
 def pick_stop(items: list[dict], town: str, whole: bool) -> dict | None:
     """Zastávka nebo stanice v obci ``town`` z našeptávače („Anděl“ – „zastávka
     (Praha)“, „Praha,,Letňany“ – „zastávka, okres Praha“); adresy ne.

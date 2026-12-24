@@ -262,14 +262,14 @@ def parse_leg(raw: dict[str, Any]) -> Leg | None:
     if dep is None or arr is None:
         return None
     mode = leg_mode(raw)
-    origin = str((raw.get("from") or {}).get("name") or "")
-    destination = str((raw.get("to") or {}).get("name") or "")
+    origin = transitous.stop_name(raw.get("from") or {})
+    destination = transitous.stop_name(raw.get("to") or {})
     if mode is Mode.WALK:
         return Leg(origin=origin, destination=destination, departure=dep, arrival=arr, mode=Mode.WALK,
                    line="přesun")
     stops = [Stop(origin, departure=dep)]
     for s in raw.get("intermediateStops") or []:
-        stops.append(Stop(str(s.get("name") or ""),
+        stops.append(Stop(transitous.stop_name(s),
                           arrival=transitous._time(s.get("arrival") or s.get("scheduledArrival")),
                           departure=transitous._time(s.get("departure") or s.get("scheduledDeparture"))))
     stops.append(Stop(destination, arrival=arr))

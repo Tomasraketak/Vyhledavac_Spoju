@@ -43,6 +43,8 @@ class TravelHack(abc.ABC):
 
     def __init__(self, **options: Any) -> None:
         self.options = options
+        #: Co už je hotové, může hack ukázat dřív, než doběhne celý (nastaví engine).
+        self.publish: Callable[[list[Journey]], None] = lambda journeys: None
 
     @property
     def min_saving_pct(self) -> float:

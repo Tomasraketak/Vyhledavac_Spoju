@@ -93,6 +93,8 @@ class DiscountCard(str, Enum):
     CZ_STUDENT = "cz_student"
     CZ_SENIOR = "cz_senior"
     CZ_CHILD = "cz_child"
+    CZ_IN_25 = "cz_in_25"        # In Karta 25 (ČD)
+    CZ_IN_50 = "cz_in_50"        # In Karta 50 (ČD)
     SK_FREE = "sk_free"          # slovenská 100% sleva (studenti/senioři)
     AT_VORTEILSCARD = "at_vorteilscard"
     DE_BAHNCARD_25 = "de_bahncard_25"
@@ -403,6 +405,10 @@ class Journey:
         )
 
 
+#: Kolik spojů s cenou chce dílčí dotaz travel hacku.
+LEG_RESULTS = 3
+
+
 @dataclass(slots=True)
 class SearchQuery:
     """Vstup vyhledávání. Nemění se v průběhu – hacky si dělají kopie."""
@@ -429,6 +435,9 @@ class SearchQuery:
     #: Pouze spojení (jízdní řád) bez zjišťování cen a bez travel hacků –
     #: ptá se jen rychlých zdrojů jízdních řádů a výrazně šetří čas.
     connections_only: bool = False
+    #: Nejvýš u kolika spojů zjišťovat cenu tam, kde stojí samostatný dotaz
+    #: (``None`` = kolik uzná dopravce). Nastavují dílčí dotazy travel hacků.
+    price_limit: int | None = None
 
     @property
     def trains_only(self) -> bool:
@@ -467,6 +476,8 @@ class SearchQuery:
             origin=origin,
             destination=destination,
             departure=departure or self.departure,
+            # hack hledá jeden konkrétní spoj – šetříme dotazy na ceny ostatních
+            price_limit=LEG_RESULTS,
         )
 
 
@@ -494,6 +505,8 @@ class ProviderResult:
     #: Dopravce se pro tohle hledání vůbec nedotazoval (např. ÖBB na
     #: vnitrostátní cestě po Česku) – důvod je v ``error``.
     skipped: bool = False
+    #: Odpověď je z paměti programu (``memory``), dopravce se neptalo.
+    cached: bool = False
 
     @property
     def ok(self) -> bool:
@@ -507,6 +520,8 @@ class SearchResult:
     query: SearchQuery
     journeys: list[Journey] = field(default_factory=list)
     provider_results: list[ProviderResult] = field(default_factory=list)
+    #: Travel hacky, které časový limit utnul (výsledek nemusí být úplný).
+    unfinished: list[str] = field(default_factory=list)
 
     @property
     def failed_providers(self) -> list[ProviderResult]:

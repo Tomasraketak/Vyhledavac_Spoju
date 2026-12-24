@@ -19,4 +19,6 @@ check('full tie -> exactly one:', tie.split(',').length === 1);
 check('unknown price kept:', run([J('a', 0, 100, 200), J('b', 0, 120, null)]) === 'a,b');
 check('both unknown same arr dedup:', run([J('a', 0, 100, null), J('b', 0, 100, null)]).split(',').length === 1);
 check('same arr pricier hidden:', run([J('a', 0, 100, 200), J('b', 0, 100, 300)]) === 'a');
+const P = (id, provider) => ({ ...J(id, 0, 100, 619), provider });
+check('same ticket: carrier before IDOS:', run([P('a', 'IDS'), P('b', 'RegioJet')]) === 'b' && run([P('a', 'RegioJet'), P('b', 'IDS')]) === 'a');
 process.exit(failed ? 1 : 0);

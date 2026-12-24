@@ -18,6 +18,7 @@ from typing import Any, Callable, Sequence
 
 from .cache import Cache, get_cache
 from .engine import SearchEngine
+from .memory import SHARED
 from .filters.base import FilterPipeline
 from .models import DEFAULT_TZ, Journey, Mode, SearchQuery
 from .money import CurrencyConverter, get_converter
@@ -33,6 +34,8 @@ MAX_DAYS = 14
 FAST_OPTIONS: dict[str, dict[str, Any]] = {
     "RegioJet": {"detail_limit": 0},
     "ÖBB": {"price_pages": 1, "browser_fallback": False},
+    # cena = dotaz na spoj: čtyři spoje rozložené po dni místo všech
+    "ČD": {"max_connections": 10, "sample": 4},
 }
 #: Zdroje, které pro cenový kalendář nedávají smysl (pomalé HTML detailové skrapování
 #: pevných krajských tarifů, které se mezi dny nemění).
@@ -167,6 +170,7 @@ async def scan_calendar(
         cache=cache,
         converter=converter,
         provider_timeout=per_day_timeout,
+        memory=SHARED,
     )
     await engine.converter.load()
 

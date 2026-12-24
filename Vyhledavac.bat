@@ -83,10 +83,10 @@ echo   [2/3] Instaluji knihovny ...
 if errorlevel 1 goto chybaPip
 
 echo.
-echo   [3/3] Volitelne: prohlizec pro Ceske drahy.
+echo   [3/3] Volitelne: prohlizec pro ZSSK a OneTicket.
 echo.
-echo         Bez nej funguje RegioJet, FlixBus a OBB - tedy vetsina spoju
-echo         i cen. Ceske drahy a ZSSK potrebuji navic Playwright
+echo         Bez nej funguji vsichni krome ZSSK a OneTicketu, tedy i Ceske
+echo         drahy. ZSSK a OneTicket potrebuji navic Playwright
 echo         s Chromiem, coz je zhruba 150 MB ke stazeni.
 echo.
 set "CDANO="

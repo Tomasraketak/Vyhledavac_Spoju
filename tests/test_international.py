@@ -271,3 +271,51 @@ def test_ideska_valid_on_jizni_expres_ec_only_tabor_to_horni_dvoriste():
     fare = ids_fare(query, [ec("Tábor", at(14, 37))])
     assert fare is not None and fare.provider == "IDESKA"
     assert ids_fare(query, [ec("Benešov u Prahy", at(15, 10))]) is None
+
+
+def _czech_train_route():
+    from vyhledavac.models import Journey, Leg, Mode
+    from vyhledavac.registry import load_plugins
+
+    load_plugins()
+    leg = Leg("Praha hl.n.", "Plzeň hl.n.", at(10, 31), at(11, 58), Mode.TRAIN, "České dráhy, a.s.", "R 768")
+    return Journey(provider="Plánovač", legs=[leg],
+                   raw={"plans": [[{"kind": "buy", "from": [0, 0], "to": [0, 1]}]]})
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("enabled", [False, True])
+async def test_real_browser_opens_only_for_enabled_sellers(enabled):
+    """Vypnutý OneTicket nesmí hack oslovit (a otevřít kvůli němu Chromium)."""
+    import vyhledavac.hacks.idos_complete as ic
+
+    class Engine:
+        providers = [type("P", (), {"name": n}) for n in ["ČD", *(["OneTicket"] if enabled else [])]]
+        asked = []
+
+        async def search(self, q, allow_browser=False, only=None):
+            Engine.asked += only or []
+            return []
+
+    Engine.asked = []
+    query = SearchQuery(origin="Praha", destination="Plzeň", departure=at(10))
+    await ic.IdosCompleteHack().find(query, [_czech_train_route()], Engine().search)
+    assert "ČD" in Engine.asked
+    assert ("OneTicket" in Engine.asked) is enabled
+
+
+@pytest.mark.asyncio
+async def test_trip_already_sold_with_price_is_not_priced_again():
+    import vyhledavac.hacks.idos_complete as ic
+
+    asked = []
+
+    async def search(q, allow_browser=False, only=None):
+        asked.append(only)
+        return []
+
+    sold = make_journey(provider="ČD", origin="Praha hl.n.", destination="Plzeň hl.n.", dep=at(10, 31),
+                        arr=at(11, 58), price=150, line="R 768")
+    query = SearchQuery(origin="Praha", destination="Plzeň", departure=at(10))
+    await ic.IdosCompleteHack().find(query, [_czech_train_route(), sold], search)
+    assert asked == []

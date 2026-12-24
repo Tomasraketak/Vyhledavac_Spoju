@@ -190,3 +190,26 @@ def test_transitous_rome_is_not_lisbon_metro():
     results = [{"type": "PLACE", "name": "Roma", "id": "node/1", "lat": 41.893, "lon": 12.483},
                {"type": "STOP", "name": "Roma", "id": "pt-Metro-Lisboa_RM", "lat": 38.748, "lon": -9.141}]
     assert transitous.pick_place("Řím", results) == "41.893,12.483"
+
+
+@pytest.mark.asyncio
+async def test_time_budget_returns_what_was_found_so_far():
+    """MCP klient dlouhé volání utne – hledání proto skončí včas a řekne, že není úplné."""
+    from vyhledavac.providers.base import Provider
+
+    class Quick(Provider):
+        name = "Quick"
+
+        async def search(self, query):
+            return [make_journey(dep=at(11), price=500)]
+
+    class Partial(_Sleepy):
+        async def find(self, query, journeys, search):
+            self.publish([make_journey(provider="kus", dep=at(12), price=90)])
+            await asyncio.sleep(30)
+
+    engine = SearchEngine([Quick()], hacks=[Partial("pomalý", 30)])
+    started = time.monotonic()
+    found = await engine.search(SearchQuery(origin="Praha", destination="Brno", departure=at(10)), budget=2)
+    assert time.monotonic() - started < 6
+    assert {j.price for j in found.journeys} == {500, 90} and found.unfinished == ["pomalý"]

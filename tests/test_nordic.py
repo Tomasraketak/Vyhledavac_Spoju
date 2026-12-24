@@ -55,7 +55,8 @@ def test_dsb_kobenhavn_odense(monkeypatch):
 
 
 def test_sj_stockholm_goteborg(monkeypatch):
-    found = run(sj.SjProvider, "sj_stockholm_goteborg.json.gz", query("Stockholm", "Göteborg"), monkeypatch)
+    found = run(sj.SjProvider, "sj_stockholm_goteborg.json.gz",
+                query("Stockholm", "Göteborg", price_limit=3), monkeypatch)
     assert len(found) == 3          # cena dotazem na každý spoj – jen první 3 (price_scope)
     assert all(j.fare_status is FareStatus.PRICED for j in found)
     first = found[0]

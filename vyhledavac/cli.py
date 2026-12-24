@@ -14,11 +14,13 @@ import sys
 from typing import Any, Sequence
 
 from .engine import SearchEngine
+from .memory import SHARED
 from .models import DEFAULT_TZ, DiscountCard, Mode, Passenger, SearchQuery, SearchResult
 from .registry import FILTERS, HACKS, PROVIDERS, load_plugins
 
 DEFAULT_PROVIDERS = ["RegioJet", "FlixBus", "ÖBB", "Bileto", "Arriva", "PKP", "MÁV", "DB", "NS", "Trenitalia",
-                     "OUIGO", "SNCF", "Vy", "DSB", "SJ", "BDŽ", "CP", "Srbijavoz", "SBB", "Renfe", "Eurostar", "EuropeanSleeper", "CFR", "SŽ", "HŽPP", "LeoExpress", "IDS", "Plánovač", "MHD", "TCDD"]
+                     "OUIGO", "SNCF", "Vy", "DSB", "SJ", "BDŽ", "CP", "Srbijavoz", "SBB", "Renfe", "Eurostar", "EuropeanSleeper", "CFR", "SŽ", "HŽPP", "LeoExpress", "IDS", "Plánovač", "MHD", "TCDD",
+                     "ČD", "WESTbahn", "LuxExpress"]
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -40,6 +42,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--time", help="čas odjezdu HH:MM (výchozí teď)")
     parser.add_argument("--age", type=int, default=26, help="věk cestujícího")
     parser.add_argument("--isic", action="store_true", help="mám ISIC")
+    parser.add_argument("--in-karta", choices=("25", "50"), help="mám In Kartu ČD se slevou 25 nebo 50 %%")
     parser.add_argument("--dticket", action="store_true",
                         help="mám Deutschlandticket (regionální vlaky, bus a MHD v Německu)")
     parser.add_argument("--card", action="append", default=[],
@@ -146,6 +149,8 @@ def build_passenger(args: argparse.Namespace) -> Passenger:
     cards: list[DiscountCard] = []
     if args.isic:
         cards.append(DiscountCard.ISIC)
+    if getattr(args, "in_karta", None):
+        cards.append(DiscountCard(f"cz_in_{args.in_karta}"))
     if getattr(args, "dticket", False):
         cards.append(DiscountCard.DE_DEUTSCHLANDTICKET)
     for raw in args.card:
@@ -400,6 +405,7 @@ async def run(args: argparse.Namespace) -> int:
         args.providers,
         filter_spec=build_filters(args),
         hack_names=hacks,
+        memory=SHARED,
     )
     if not engine.providers:
         print("Nebyl vybrán žádný platný dopravce.", file=sys.stderr)

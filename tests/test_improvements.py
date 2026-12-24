@@ -38,25 +38,9 @@ from vyhledavac.web import server as web
 from conftest import at, make_journey
 
 
-# ---- HTTP: rotace identity a Retry-After ------------------------------------
+# ---- HTTP: Retry-After ------------------------------------
 @pytest.mark.asyncio
-async def test_rotate_identity_changes_profile_and_clears_chrome_headers():
-    async with HttpClient(retry=RetryPolicy(attempts=2)) as client:
-        first_ua = client._client.headers["User-Agent"]
-        seen_uas = {first_ua}
-        for _ in range(10):
-            client.rotate_identity()
-            ua = client._client.headers["User-Agent"]
-            seen_uas.add(ua)
-            if "Firefox" in ua:
-                assert "sec-ch-ua" not in client._client.headers
-                assert "sec-ch-ua-mobile" not in client._client.headers
-                assert "sec-ch-ua-platform" not in client._client.headers
-        assert len(seen_uas) >= 2
-
-
-@pytest.mark.asyncio
-async def test_http_retry_uses_rotated_headers_and_no_429_double_sleep(monkeypatch):
+async def test_http_429_waits_once_and_keeps_its_identity(monkeypatch):
     seen_uas: list[str] = []
     sleeps: list[float] = []
 
@@ -78,7 +62,7 @@ async def test_http_retry_uses_rotated_headers_and_no_429_double_sleep(monkeypat
 
     assert data == {"ok": True}
     assert len(seen_uas) == 2
-    assert seen_uas[0] != seen_uas[1]
+    assert seen_uas[0] == seen_uas[1]        # po 429 se počká, nemaskuje
     # Přesně jedno čekání z Retry-After – žádné zdvojené čekání s backoffem.
     # (HostLimiter může vložit krátkou pauzu < 0.5 s mezi 1. a 2. požadavkem.)
     retry_sleeps = [s for s in sleeps if s >= 1.0]
@@ -338,7 +322,8 @@ def test_select_fast_providers_excludes_browser_and_non_priced():
     assert "RegioJet" in chosen
     assert "FlixBus" in chosen
     assert "ÖBB" in chosen
-    assert "ČD" not in chosen
+    assert "ČD" in chosen            # e-shop ČD už prohlížeč nepotřebuje
+    assert "OneTicket" not in calendar_scan.select_fast_providers(["OneTicket"])
     assert "ZSSK" not in chosen
     assert "IDS" not in chosen
     assert "Plánovač" not in chosen

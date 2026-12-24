@@ -51,7 +51,7 @@ from ..errors import StationNotFoundError, TransientProviderError
 from ..models import DEFAULT_TZ, FareStatus, Journey, Leg, Mode, Passenger, SearchQuery, Stop
 from ..normalize import best_match, normalize
 from ..registry import PROVIDERS
-from .base import HttpProvider, price_scope
+from .base import PRICE_SCOPE_FAST, HttpProvider, price_scope
 
 log = logging.getLogger(__name__)
 
@@ -117,7 +117,7 @@ class BdzProvider(HttpProvider):
         headers = {"X-CSRF-Token": token.group(1), "Content-Type": "application/json;charset=UTF-8",
                    "X-Requested-With": "XMLHttpRequest"}
         journeys = []
-        for stub in price_scope(stubs, query):      # trasa + cena = dva dotazy na každý spoj
+        for stub in price_scope(stubs, query, PRICE_SCOPE_FAST):      # trasa + cena = dva dotazy na každý spoj
             card = stub.raw.pop("card")
             body, suffix = "{}", ""
             if card.get("index"):

@@ -28,7 +28,7 @@ from ..errors import StationNotFoundError, TransientProviderError
 from ..models import DEFAULT_TZ, FareStatus, Journey, Leg, Mode, Passenger, SearchQuery, Stop
 from ..normalize import best_match, normalize
 from ..registry import PROVIDERS
-from .base import HttpProvider, PRICE_SCOPE_COUNT, price_scope
+from .base import HttpProvider, PRICE_SCOPE_FAST, price_scope
 
 log = logging.getLogger(__name__)
 
@@ -37,7 +37,7 @@ API = f"{BASE}/api/v2/main"
 HEADERS = {"X-KOLEO-Version": "1", "X-KOLEO-Client": "Nuxt-1", "Accept": "application/json"}
 STATIONS_TTL = 30 * 24 * 3600
 PLACE_TTL = 30 * 24 * 3600
-MAX_PRICED = PRICE_SCOPE_COUNT
+MAX_PRICED = PRICE_SCOPE_FAST
 
 
 @PROVIDERS.register()

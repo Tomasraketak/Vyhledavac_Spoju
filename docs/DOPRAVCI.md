@@ -32,7 +32,8 @@ rozhraní.
   [CFR](#cfr-călători--rumunské-dráhy) · [SŽ](#sž--slovinské-dráhy) ·
   [HŽPP](#hžpp--chorvatské-dráhy) · [Vy](#vy--norské-dráhy) · [DSB](#dsb--dánské-dráhy) ·
   [SJ](#sj--švédské-dráhy) · [BDŽ](#bdž--bulharské-dráhy) · [CP](#cp--portugalské-dráhy) ·
-  [Srbijavoz](#srbijavoz--srbské-dráhy) · [SBB](#sbb--švýcarské-dráhy)
+  [Srbijavoz](#srbijavoz--srbské-dráhy) · [SBB](#sbb--švýcarské-dráhy) ·
+  [WESTbahn](#westbahn) · [Lux Express](#lux-express)
 - [Nezapojení dopravci (Italo, Trainline, SNCF Connect)](#nezapojení-dopravci)
 - [Jak přidat dopravce](#jak-přidat-dopravce)
 
@@ -55,7 +56,7 @@ v `vyhledavac/providers/` označená `@PROVIDERS.register()`. Dostane
   - opakování s čekáním;
   - poznání blokace: HTTP 403, ochranná stránka Cloudflare/DataDome/Akamai
     místo JSON.
-- **Prohlížečoví** (`BrowserProvider`, `needs_browser = True`) – ČD, ZSSK
+- **Prohlížečoví** (`BrowserProvider`, `needs_browser = True`) – ZSSK
   a OneTicket nemají použitelné API. Program ovládá skrytý Chromium přes
   Playwright (`browser.py`):
   - maskuje znaky automatizace;
@@ -110,7 +111,7 @@ dopravce.
 |---|---|---|---|---|---|
 | RegioJet | `regiojet.py` | JSON API | vždy | skupina, CZK | ověřeno živě |
 | FlixBus | `flixbus.py` | JSON API | vždy | skupina, CZK | ověřeno živě |
-| ČD | `cd.py` | prohlížeč (cd.cz) | ne na zastávky bez nádraží | skupina, CZK | ověřeno živě |
+| ČD | `cd.py` | HTTP dotazy webu cd.cz | ne na zastávky bez nádraží | skupina, CZK | ověřeno živě |
 | OneTicket | `oneticket.py` | prohlížeč | jen Česko | skupina, CZK | ověřeno živě |
 | Arriva | `arriva.py` | JSON API | jen po ČR | skupina, CZK | ověřeno živě |
 | Bileto | `bileto.py` | JSON API | jen po ČR | skupina, CZK | ověřeno živě |
@@ -141,6 +142,8 @@ dopravce.
 | Srbijavoz | `srbijavoz.py` | JSON API eKarta | jen po Srbsku | skupina, RSD | ověřeno živě |
 | SBB | `sbb.py` | opendata.ch + starý jízdní řád sbb.ch | konec ve Švýcarsku | z ceny s Halbtaxem ×2, CHF | ověřeno živě |
 | SNCF | `sncf.py` | JSON API prodejce Kombo | konec ve Francii | skupina, EUR | ověřeno živě |
+| WESTbahn | `westbahn.py` | JSON API | Rakousko a Mnichov | skupina, EUR | ověřeno živě |
+| Lux Express | `lux_express.py` | GraphQL API | z a do Pobaltí | skupina, EUR | ověřeno živě |
 | Italo | – | – | – | – | nezapojeno (Akamai) |
 
 ---
@@ -193,43 +196,34 @@ co skutečně zaplatíte. Za celou skupinu, v CZK.
 
 ## České dráhy
 
-**Soubor:** `providers/cd.py` · **Typ:** prohlížeč (cd.cz) · **Klíč:** ne
+**Soubor:** `providers/cd.py` · **Typ:** HTTP (cd.cz) · **Klíč:** ne
 
-ČD nemají veřejné API: formulář se odešle na server a ten vykreslí
-stránku s výsledky.
+Do prosince 2026 se web ČD ovládal v prohlížeči (20–60 s). Teď program
+posílá stejné dotazy jako stránka sama a odpověď má za 2–6 s.
 
 **Postup:**
-1. Otevře `cd.cz/spojeni-a-jizdenka/`, počká na doplnění formuláře
-   JavaScriptem a zavře cookie lištu.
-2. V okně *Cestující* nastaví tarif každého cestujícího, např. *Junior
-   18–25 let, Žákovský průkaz ČR* pro studenta s ISIC. V souhrnu ověří, že
-   se tarif opravdu změnil.
-3. Vyplní odkud a kam přes našeptávač a odešle.
-4. Na stránce `/spojeni-tam/…` přečte karty spojů. Z rozpisu karty
-   (`li.detailed-schedule__item`) vezme každý vlak zvlášť: nástup, výstup,
-   časy, číslo. Ikona autobusu znamená náhradní dopravu.
+1. Načte `cd.cz/spojeni-a-jizdenka/` a z formuláře vezme jeho skrytá pole.
+   Relace se 10 minut používá znovu, takže další dotazy tenhle krok
+   přeskočí.
+2. Odešle formulář s trasou, časem a celou skupinou cestujících (věk,
+   In Karta 25/50, studentský průkaz).
+3. Ze stránky `/spojeni-tam/…` přečte spoje, každý vlak zvlášť. Ikona
+   autobusu znamená náhradní dopravu.
+4. Ceny načte dotazem `GetConnListPrice`, u hlavního hledání pro všechny
+   spoje v okně, u dílčích dotazů hacků jen pro tři nejbližší.
 
 **Cena:** cena e-shopu za skupinu, v CZK.
 
 **Pozor:**
-- Formulář je na stránce třikrát (desktop, mobil, sbalený) a viditelný je
-  jen jeden. Program bere první viditelnou kopii.
-- Dialog „Čekejte…“ zachytává kliknutí, proto program čeká, až zmizí.
-- Do října 2026 se z karty četl jen první odjezd a poslední příjezd. Spoj
-  s přestupy ve Vídni pak vypadal jako jeden vlak. Opraveno, test
-  `tests/data/cd_card_transfers.html.gz`.
 - Web ČD hledá jen vlaky. Na autobusovou zastávku nebo obec bez nádraží
   („Domanín, Vrchy“) program ČD vůbec nevolá. Jinak by 90 s čekal na
   výsledky, které nepřijdou.
-- Našeptávač zná zahraniční místa česky nebo bez cizí diakritiky (data CIS
-  JŘ: „Gdaňsk“, „Gdansk Glowny“), ne „Gdańsk“. Program zkusí jméno, jak
-  přišlo, pak české jméno z databáze měst, pak bez diakritiky; když
-  našeptávač nenabídne nic, skončí hned („stanici web ČD nezná“). Dřív se
-  bral jakýkoli viditelný seznam (i výběr „ODJEZD/PŘÍJEZD“) a hledání pak
-  90 s čekalo na výsledky.
+- Zahraniční místa zná web česky nebo bez cizí diakritiky („Gdaňsk“,
+  „Gdansk Glowny“), ne „Gdańsk“. Program zkusí jméno, jak přišlo, pak české
+  jméno z databáze měst, pak bez diakritiky; jinak skončí hned.
 - Ze zemí, kde ČD nemá tarif (Švédsko), vrací spoje bez ceny. Hack
   `idos_complete` si to po první takové odpovědi zapamatuje a na tu zemi se
-  přes prohlížeč dál neptá (každý dotaz ~20 s, jdou po jednom).
+  dál neptá.
 - Po mnoha dotazech z jedné IP vrací ČD stránku bez formuláře. Program to
   hlásí jako dočasnou blokaci.
 
@@ -1229,7 +1223,43 @@ u Komba s poplatkem ~18 %, ta je v poznámce.
 
 ---
 
+## WESTbahn
+
+**Soubor:** `providers/westbahn.py` · **Typ:** JSON API · **Klíč:** ne
+
+Vlaky Vídeň – Linec – Salcburk – Innsbruck / Mnichov, Vídeň – Štýrský Hradec
+a další zastávky. Seznam stanic je na `westbahn.at/en/`, spoje a ceny vrací
+`GET /api/v2/itineraries`.
+
+**Cena:** EUR za dospělého; děti s doprovodem mají vlastní tarif, cena
+skupiny se skládá z obou.
+
+**Pozor:** „Vídeň“ a „Mnichov“ jsou v seznamu virtuální stanice, na které API
+odpoví chybou 400. Program se místo nich ptá na skutečná nádraží
+(`CITY_STATIONS`).
+
+---
+
+## Lux Express
+
+**Soubor:** `providers/lux_express.py` · **Typ:** GraphQL API · **Klíč:** ne
+
+Dálkové autobusy v Estonsku, Lotyšsku a Litvě a z nich do Polska a Finska.
+Ptá se jen na cesty, které v Pobaltí začínají nebo končí.
+
+**Cena:** EUR za celou skupinu podle věkových tarifů.
+
+---
+
 ## Nezapojení dopravci
+
+### Chráněné weby (prosinec 2026)
+
+Dotazy bez prohlížeče odmítají nebo chrání captchou: VR, LTG Link, Vivi,
+Snälltåget, iryo, Alsa, Ecolines, BlaBlaCar, SNCB, Ukrzaliznycja, Hellenic
+Train, National Express, Megabus, ScotRail, Go-Ahead, GetByBus. Ochrany se
+neobcházejí, proto zapojení nejsou. Jejich spoje často ukáže Plánovač nebo
+Transitous bez ceny.
 
 ### SNCF Connect a Trainline
 
