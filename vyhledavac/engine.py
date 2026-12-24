@@ -103,7 +103,7 @@ class SearchEngine:
         #: Kolik odpovědí se spoji, ale bez ceny, prodejce dal (``-1`` = ceny umí).
         self._leg_unpriced: dict[str, int] = {}
         #: Prodejci, které hack výslovně chce (``only``), i když je uživatel nezapnul
-        #: (ČD přes prohlížeč ve výchozím výběru není) – jen pro dotazy hacků.
+        #: (ZSSK ve výchozím výběru není) – jen pro dotazy hacků.
         self._helpers: dict[str, Provider] = {}
         self._skipped: set[str] = set()
         #: Do kdy (``time.monotonic``) smějí hacky klást nové dotazy.

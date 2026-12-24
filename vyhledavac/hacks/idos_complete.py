@@ -151,6 +151,9 @@ class IdosCompleteHack(TravelHack):
         # spoje dopravců s celou trasou, ale bez ceny (ČD Třeboň → Brašov: do Rumunska
         # neprodá) – po kusech je prodají jiní (ÖBB/MÁV do Budapešti, MÁV dál)
         priced = {(j.departure, j.arrival) for j in journeys if j.price is not None}
+        # Tentýž spoj už někdo prodává s cenou (RJ 1033 z IDOS × z RegioJetu) –
+        # oceňovat ho znovu po kusech by byly jen dotazy navíc.
+        todo = [j for j in todo if j.price is not None or (j.departure, j.arrival) not in priced]
         known = {(j.departure, j.arrival) for j in todo}
         singles = 0
         for j in sorted(journeys, key=lambda j: j.departure):
@@ -213,6 +216,7 @@ class IdosCompleteHack(TravelHack):
         self._browser_queue: dict[str, int] = {}
         engine = getattr(search, "__self__", None)
         self._engine_time_left = getattr(engine, "hack_time_left", None)
+        self._enabled = {p.name for p in engine.providers} if hasattr(engine, "providers") else None
         self._browser_left = BROWSER_TOTAL
         self._fast_left = FAST_TOTAL
         self._idos_left = IDOS_TOTAL
@@ -850,7 +854,11 @@ class IdosCompleteHack(TravelHack):
                                  search(query.leg_query(origin, destination, since), only=["IDS"]),
                                  return_exceptions=True)
         options: list[Journey] = []
+        enabled = getattr(self, "_enabled", None)
         for only, allow_browser in asks:
+            if allow_browser and enabled is not None:
+                # skutečný prohlížeč (OneTicket, ZSSK) jen když ho uživatel zapnul
+                only = [n for n in only if n in enabled or not _needs_browser([n])]
             if not only:
                 continue
             key = (normalize(origin), normalize(destination), allow_browser, tuple(only) == ("IDS",))

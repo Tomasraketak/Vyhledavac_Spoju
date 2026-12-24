@@ -6,7 +6,7 @@ vidět i spoje, ke kterým žádný e-shop cenu nedá. Dopravce u úseku je
 skutečný provozovatel (``agencyName``: „ČSAD AUTOBUSY České Budějovice a.s.“,
 „České dráhy, a.s.“).
 
-Ve výchozím výběru není – zapněte ho v panelu *Zdroje dat* nebo přes
+Ve výchozím výběru není – zapněte ho v panelu *Dopravci* nebo přes
 ``--providers Transitous``. IDS ho jako zálohu použije sám, když IDOS
 odmítne odpovídat.
 """

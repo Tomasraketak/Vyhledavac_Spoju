@@ -71,8 +71,8 @@ py -3 -m venv .venv
 .venv\Scripts\python -m pip install -r requirements.txt
 ```
 
-Volitelně prohlížeč pro České dráhy, ZSSK a OneTicket (~150 MB). Bez něj
-fungují RegioJet, FlixBus a ÖBB:
+Volitelně prohlížeč pro ZSSK a OneTicket (~150 MB). Všichni ostatní dopravci
+včetně Českých drah fungují bez něj:
 
 ```bat
 .venv\Scripts\python -m pip install playwright
@@ -107,7 +107,7 @@ cd Vyhledavac_Spoju && git pull && .venv\Scripts\python -m pip install -q --upgr
 (V příkazovém řádku `cmd`. V PowerShellu 5 nahraďte `&&` středníkem `;`.
 Běží-li program se starší verzí, nové spuštění ji samo ukončí a otevře novou.)
 
-Máte-li prohlížeč pro ČD, občas aktualizujte i ten:
+Máte-li prohlížeč pro ZSSK a OneTicket, občas aktualizujte i ten:
 
 ```bat
 .venv\Scripts\python -m pip install --upgrade playwright
@@ -149,7 +149,7 @@ jednotlivcům. Program je proto postavený tak, aby žádný klíč nepotřebova
 | RegioJet | veřejné rozhraní, které volá jejich vlastní web | ano | nic |
 | FlixBus | veřejné rozhraní, které volá jejich vlastní web | ano | nic |
 | ÖBB | veřejný jízdní řád + e-shop s anonymním tokenem (jako návštěvník webu) | ano¹ | nic |
-| České dráhy | web cd.cz v prohlížeči na pozadí | ano | Playwright |
+| České dráhy | stejné dotazy jako web cd.cz | ano | nic |
 | ZSSK | web predaj.zssk.sk v prohlížeči na pozadí | ano | Playwright |
 | OneTicket | web oneticket.cz v prohlížeči na pozadí | ano | Playwright |
 
@@ -157,9 +157,8 @@ jednotlivcům. Program je proto postavený tak, aby žádný klíč nepotřebova
 jízdní řád a ceny se doplní od ostatních dopravců, kteří stejný vlak
 prodávají – viz [ÖBB a ceny](docs/DOPRAVCI.md#öbb).
 
-Výchozí výběr (RegioJet, FlixBus, ÖBB) funguje hned po instalaci
-a nepotřebuje ani prohlížeč. Ostatní si zaškrtnete v GUI v panelu
-*Zdroje dat*, až budete mít Playwright.
+Výchozí výběr funguje hned po instalaci a nepotřebuje prohlížeč. ZSSK
+a OneTicket si zapnete v panelu *Dopravci*, až budete mít Playwright.
 
 ## Použití
 
@@ -323,7 +322,7 @@ se ptá a na co si dát pozor): **[docs/DOPRAVCI.md](docs/DOPRAVCI.md)**.
 | **RegioJet** | `providers/regiojet.py` | JSON API jejich webu | ✅ skupina | ✅ | vždy | ověřeno živě, vč. slev |
 | **FlixBus** | `providers/flixbus.py` | JSON API jejich webu | ✅ skupina | ne | vždy | ověřeno živě, vč. slev |
 | **ÖBB** | `providers/obb.py` + `_hafas.py` + `_oebb_shop.py` | jízdní řád HAFAS + JSON API e-shopu | ✅¹ | ✅ všechny | ne po Česku | jízdní řád ověřen; ceny¹ |
-| **ČD** | `providers/cd.py` | web cd.cz v prohlížeči | ✅ skupina | částečně | ne na zastávky bez nádraží | ověřeno živě, vč. slev |
+| **ČD** | `providers/cd.py` | dotazy webu cd.cz | ✅ skupina | částečně | ne na zastávky bez nádraží | ověřeno živě, vč. slev |
 | **ZSSK** | `providers/zssk.py` | web predaj.zssk.sk v prohlížeči | ✅ | ne | ne po Česku | ověřeno živě, vč. slev |
 | **OneTicket** | `providers/oneticket.py` | web oneticket.cz v prohlížeči | ✅ skupina | ne | jen Česko | ověřeno živě, vč. slev |
 | **Bileto** | `providers/bileto.py` | JSON API portálu bileto.cz | ✅ skupina | ne | jen po ČR | ověřeno živě |
@@ -352,6 +351,8 @@ se ptá a na co si dát pozor): **[docs/DOPRAVCI.md](docs/DOPRAVCI.md)**.
 | **Srbijavoz** | `providers/srbijavoz.py` | JSON API eKarta | ✅ skupina | ✅ | jen po Srbsku | ověřeno živě |
 | **SBB** | `providers/sbb.py` | opendata.ch + ceny ze starého jízdního řádu sbb.ch | ✅ skupina (z ceny s Halbtaxem) | ✅ | konec ve Švýcarsku | ověřeno živě |
 | **SNCF** | `providers/sncf.py` | JSON API prodejce Kombo | ✅⁷ skupina | ne | konec ve Francii | ověřeno živě |
+| **WESTbahn** | `providers/westbahn.py` | JSON API westbahn.at | ✅ skupina | ne | Rakousko a Mnichov | ověřeno živě |
+| **Lux Express** | `providers/lux_express.py` | GraphQL API luxexpress.eu | ✅ skupina | ne | z a do Pobaltí | ověřeno živě |
 | Italo | – | – | – | – | – | nezapojeno: přihlášení chrání Akamai |
 
 ¹ E-shop ÖBB blokuje IP adresy serveroven, takže ceny ÖBB šlo při vývoji
@@ -372,9 +373,9 @@ prodejce Kombo. Cena je cena dopravce (u Komba navíc jeho poplatek).
 
 Ve výchozím nastavení běží všichni dopravci bez prohlížeče: RegioJet,
 FlixBus, ÖBB, Bileto, Arriva, PKP, MÁV, DB, NS, Trenitalia, OUIGO, SNCF, Renfe,
-Eurostar, European Sleeper, CFR, SŽ, HŽPP, Vy, DSB, SJ, BDŽ, CP, Srbijavoz, SBB, TCDD, Leo Express a IDS. Zahraniční se ale ptají jen na cesty do své země, takže hledání po
-Česku nezdržují. Bileto a Arriva se naopak ptají jen na cesty po Česku. ČD, ZSSK a OneTicket (prohlížeč) zapnete v panelu *Zdroje
-dat* nebo přes `--providers`.
+Eurostar, European Sleeper, CFR, SŽ, HŽPP, Vy, DSB, SJ, BDŽ, CP, Srbijavoz, SBB, TCDD, WESTbahn, Lux Express, ČD, Leo Express a IDS. Zahraniční se ale ptají jen na cesty do své země, takže hledání po
+Česku nezdržují. Bileto a Arriva se naopak ptají jen na cesty po Česku. ZSSK a OneTicket (prohlížeč) zapnete v panelu
+*Dopravci* nebo přes `--providers`.
 
 ### Společné pro všechny
 
@@ -499,8 +500,8 @@ vyhledavac/
    (`User-Agent` + `sec-ch-ua` + `Sec-Fetch-*`), ne jen `User-Agent`.
    Nesourodá kombinace je snadno odhalitelná.
 3. **Slušné tempo.** Rozestupy mezi požadavky na stejný host a strop souběhu.
-4. **Rozpoznání blokace.** Cloudflare/captcha stránka se pozná i když přijde
-   s HTTP 200; klient pak vymění identitu místo opakování téhož.
+4. **Rozpoznání blokace.** Cloudflare/captcha stránka se pozná, i když přijde
+   s HTTP 200; dotaz se neopakuje a dopravce dostane pauzu.
 5. **Backoff s jitterem** a respektování `Retry-After`.
 6. Kde prohlížeč zbyl, maskuje `navigator.webdriver`, pluginy, WebGL i
    viditelnost karty a neblokuje se na uspávání záložek na pozadí.
@@ -516,9 +517,9 @@ python -m vyhledavac.web          # otevře http://127.0.0.1:8765/ v prohlíže�
 Na Windows stačí dvakrát kliknout na `Vyhledavac.bat` – viz [Instalace](#nejjednodušší-dvojklik-na-vyhledavacbat-windows).
 
 Malý server ze standardní knihovny (`vyhledavac/web/`), poslouchá jen na
-`127.0.0.1`. Stránka je čisté HTML/CSS/JS podle návrhu v design systému
-Modernist: ikony jsou vložené, takže funguje i bez internetu (kromě
-písma Archivo). Průběh hledání posílá server přes Server-Sent Events.
+`127.0.0.1`. Stránka je čisté HTML/CSS/JS bez knihoven; ikony i písmo Sofia
+Sans jsou přibalené, takže se sama nic odjinud nenačítá. Průběh hledání
+posílá server přes Server-Sent Events (nejvýš třikrát za sekundu).
 
 - **Našeptávač** u polí Odkud/Kam: všechny vlakové stanice a autobusové
   zastávky v ČR (~43 tisíc míst) plus hlavní zahraniční cíle, seřazené
@@ -527,32 +528,40 @@ písma Archivo). Průběh hledání posílá server přes Server-Sent Events.
   („hl brno“) i podle plných názvů místo zkratek CIS („Královo Pole“ →
   *Brno-Kr. Pole*). U každého místa ukáže kraj, integrovaný systém (PID,
   IDS JMK, IDESKA, IDOL, ODIS…) a tarifní zónu. Ovládá se i šipkami a Enterem.
-- **Hledání:** odkud, kam, datum, čas; druhy dopravy (vlak / bus / MHD);
-  v *Pokročilých možnostech* počet přestupů, jen přímá spojení, minimální
-  čas na přestup, travel hacky, „jen se známou cenou“ a „skrýt dražší
-  i pomalejší“.
-- **Cestující** (tlačítko vedle druhů dopravy, např. *21 let · student
-  s ISIC* nebo *3 cestující · 2× dospělý, dítě 6–14 let*): libovolná
-  skupina až 9 cestujících jako u ČD – každý má svůj věk, ISIC a slovenskou
+- **Výsledky na časové ose:** všechny spoje leží na jedné ose podle
+  skutečného odjezdu a příjezdu, úseky mají barvu podle dopravy (vlak
+  zelená, autobus žlutá, MHD modrá). Je hned vidět, co jede kdy, jak dlouho
+  a kde se čeká. Když jeden spoj jede výrazně déle než ostatní, osa ho na
+  konci uřízne a označí šipkou.
+- **Filtry** vedle výsledků fungují hned, bez nového hledání: druh dopravy,
+  počet přestupů, nejkratší čas na přestup, spoje bez ceny, dražší
+  a zároveň pomalejší spoje, horší spoje ze stejného odjezdu a dopravci
+  s nejnižší cenou každého z nich.
+- **Jen jízdní řád** hledá rychle a bez cen. Šipkami u data se hledá o den
+  dřív nebo později, *Ceny v okolních dnech* porovnají sedm dní.
+- **Jak ušetřit** (tlačítko *Úspory*): které levnější kombinace zkoušet
+  a jestli brát v Německu a Rakousku jen regionální vlaky. Nalezené
+  kombinace se ukazují průběžně, ne až na konci.
+- **Kdo jede** (tlačítko pod hledáním): libovolná skupina až 9 cestujících –
+  každý má svůj věk, In Kartu 25 nebo 50, ISIC, Deutschlandticket a slovenskou
   bezplatnou přepravu (100% zľava). Každý dopravce podle toho zvolí tarif –
-  RegioJet Student 18–25, ČD Junior / Dítě / Dospělý 65+ (do okna *Cestující*
-  na cd.cz přidá celou skupinu), FlixBus/OneTicket student, ZSSK kategorii,
+  RegioJet Student 18–25, ČD Junior / Dítě / Dospělý 65+ (ČD dostanou
+  celou skupinu najednou), FlixBus/OneTicket student, ZSSK kategorii,
   kartu ISIC i bezplatnou jízdenku. Cena je za celou skupinu; jízdenky IDS
   se počítají pro každého zvlášť a sečtou (dítě do 6 let zdarma, děti
   a senioři v Praze v PID zdarma…). ZSSK a ÖBB umějí cenu jen pro jednoho
   cestujícího – stránka na to upozorní. Nastavení si stránka pamatuje.
-- **Předplatné jízdenky IDS** (v *Pokročilých možnostech*): komu, jaký
+- **Předplatné jízdenky IDS** (v panelu *Kdo jede*): komu, jaký
   systém a které zóny má předplacené (časový kupón; `*` = celá síť),
   třeba „PID · P, 0, B“ nebo „IDS JMK · 100, 101“. Jízdenky IDS pak uvnitř
   předplatného nic nestojí a mimo něj se kupuje jen doplatek za zóny za
   hranicí předplatného (i ty, kterými vlak jen projede): Praha → Beroun
   s kupónem na Prahu = jízdenka na pásma 1–4 za 48 Kč místo 84 Kč. Kódy zón
   ukazuje našeptávač u zastávek.
-- **Zdroje dat** jsou přepínací čipy se živým stavem (hledám / ceny 3/5… /
-  N spojů · čas / nejezdí tam / chyba / blokováno), rozdělené do oblastí
-  *Česko*, *Střední Evropa* (okolní státy), *Východní*, *Západní* a
-  *Severní Evropa*; klik na název oblasti zapne/vypne celou skupinu.
-  *Rychlé* = jen zdroje bez prohlížeče.
+- **Dopravci:** panel se seznamem podle oblastí (*Česko*, *Střední*,
+  *Východní*, *Západní* a *Severní Evropa*) a s tím, jak kdo odpověděl:
+  počet spojů a čas, nejezdí tam, chyba, blokováno, z paměti. Během hledání
+  je nad výsledky vidět, kolik dopravců odpovědělo a na koho se čeká.
 - **Našeptávač** zná všechny zastávky v Česku a všechna evropská města nad
   1 000 obyvatel – česky (Mnichov, Lublaň, Kodaň), ale najde je i místním
   nebo anglickým jménem („munchen“, „copenhagen“). Zahraničním dopravcům
@@ -561,26 +570,25 @@ písma Archivo). Průběh hledání posílá server přes Server-Sent Events.
   doplňují do už zobrazených karet. Řazení (nejrychlejší, nejméně přestupů,
   nejlevnější, nejdřívější) a filtry podle dopravců se přepnou okamžitě,
   bez nového hledání.
-- **Karta spoje:** časová osa úseků barevně podle druhu dopravy, přestupy
-  (kratší než 3 min označené jako riziko), cena a zdroj. *Detail* ukáže
-  itinerář s nácestnými zastávkami, u nástupní a výstupní stanice kraj,
-  IDS a zónu (v souhrnu *Tarifní zóny* odkud → kam), souhrn a dílčí
-  jízdenky lomené jízdenky; *Koupit* otevře web dopravce.
-- **Co se nepovedlo:** panel s vysvětlením a tlačítkem *vypnout*. Nic
-  nevyskakuje.
-- **Diagnostika** (rozbalovací pole pod výsledky): běžící verze (větev,
-  commit), cesta k záznamu serveru, které zdroje server zná a které jsou
-  zapnuté, moduly, které se nenačetly, a jak dopadl každý zdroj při
-  posledním hledání. Tlačítko *kopírovat* ho dá do schránky.
-- **Diagnostický soubor:** po každém hledání (i během něj) je v hlavičce
-  výsledků odkaz *diagnostika (.txt)* – stáhne textový soubor
+- **Podrobnosti spoje** (klik na řádek): itinerář se zastávkami cestou,
+  nástupiště, kraj, IDS a zóna, přestupy (kratší než 3 min označené jako
+  riziko), tarify a třídy, jednotlivé jízdenky ke koupi, kopírování
+  a uložení do kalendáře (.ics).
+- **Potíže** jsou na jednom řádku pod průběhem; po rozkliknutí je vidět proč
+  a jde říct *Příště se neptat*.
+- **Nastavení:** vzhled podle systému / světlý / tmavý, diagnostika
+  (verze, zapnuté zdroje, průběh posledního hledání) a připojení jako MCP
+  server.
+- **Diagnostický soubor:** po každém hledání (i během něj) je v *Nastavení*
+  tlačítko *Stáhnout diagnostiku* – stáhne textový soubor
   `diagnostika_Odkud-Kam_datum_čas.txt` se vším o hledání: dotaz a verze
   programu, stav a chyby každého dopravce, výsledné spoje se všemi úseky,
   cenami, jízdenkami a poznámkami, co který dopravce vrátil před sloučením,
   úvahy hacků (lomy jízdenek, dotazy, výsledky), nastavení filtrů na
   stránce a konec záznamu serveru. Ten stačí poslat místo snímků obrazovky
   (server: `GET /api/search/<id>/diagnostics.txt`).
-- CZK / EUR, světlý / tmavý motiv, funguje i na mobilu.
+- Ceny v korunách nebo eurech, funguje i na mobilu a jen z klávesnice
+  (Ctrl+Enter spustí hledání).
 
 Server se sám ukončí, když se stránka 2 minuty neozve (`--idle 0` vypne).
 Druhé spuštění otevře už běžící instanci – pokud ta ale běží se starším
@@ -600,7 +608,7 @@ dotaz na dopravce trvá 3–20 s. Proto:
   aspoň 45 s; po vypršení dostávají už jen odpovědi, které přišly, a hack,
   který ani pak do 25 s nedoběhne, se ukončí (`⚠ hack … nestihl doběhnout`);
 * na jeden spoj z IDOS/plánovače nejvýš **100 s nových dotazů** a 40 dotazů,
-  přes prohlížeč (ČD, ZSSK) nejvýš 6;
+  přes frontu (ČD, ZSSK) nejvýš 6;
 * nejdřív rychlý pokus **po dopravcích** (ZSSK | RegioJet | European Sleeper
   | NS – každý svůj kus), teprve pak lomy od nejdelšího začátku;
 * prohlížeč (ČD, ZSSK) se ptá, jen když tentýž vlak nikdo jiný neprodá –
@@ -625,6 +633,22 @@ dotaz na dopravce trvá 3–20 s. Proto:
   (`⏱ hack idos_complete: 127 s`).
 
 Trnava → Rotterdam: 8,3 min → 2,2–2,6 min.
+
+### Šetrnost k dopravcům
+
+* **Paměť výsledků** (`memory.py`): tentýž dotaz se 5 minut znovu neposílá
+  a dva stejné dotazy naráz jdou ven jednou. Sdílí ji web i okenní aplikace
+  a MCP server v rámci jednoho běhu programu.
+* **Společný limit na dopravce** pro celý program – kalendář a hledání
+  dohromady nepřekročí rozestup dotazů ani počet souběžných spojení.
+* **Odmítnutý dotaz se neopakuje.** Po druhém odmítnutí v řadě má dopravce
+  minutu klid, s každým dalším dvakrát déle (nejvýš 15 minut).
+* **Zrušené hledání** přestane posílat dotazy hned.
+* Dílčí dotazy hacků zjišťují cenu jen u tří nejbližších spojů a prodejce,
+  který třikrát vrátil spoje bez ceny, se na další úseky neptají.
+* Spoj, který už někdo prodává s cenou, se znovu po kusech neoceňuje.
+* Captcha ani jiné ochrany webů se neobcházejí – program jen ohlásí, že
+  dopravce dotaz odmítl.
 
 ### Zpáteční cesta (tentýž den / do 24 hodin)
 
@@ -1198,7 +1222,7 @@ pak nabídne:
 Nabídne se jen, když ho mají všichni cestující od 6 let. Za hranicí platí
 jen na vybraných úsecích (hack zná Freilassing – Salzburg Hbf).
 
-**Jen regionální vlaky** (`--regional`, ve webu *Pokročilé možnosti*, v GUI
+**Jen regionální vlaky** (`--regional`, ve webu *Úspory*, v GUI
 zaškrtávátko): v Německu a Rakousku zůstanou jen spoje s vlaky, ve kterých
 platí Deutschlandticket, Einfach-Raus-Ticket a zemské jízdenky (RE, RB, S,
 ALX, REX, R, CJX …). Spoje s ICE, IC, EC, railjetem, WESTbahn nebo nočním
