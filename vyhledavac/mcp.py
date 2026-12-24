@@ -37,6 +37,7 @@ from .browser import playwright_available
 from .cli import DEFAULT_PROVIDERS, parse_when
 from .engine import TIMETABLE_SOURCES, SearchEngine
 from .hacks.ids_ticket import PASS_EXAMPLES, SYSTEMS as IDS_SYSTEMS
+from .memory import SHARED
 from .models import (
     DEFAULT_TZ,
     DiscountCard,
@@ -91,6 +92,7 @@ _PASSENGER_SCHEMA: dict[str, Any] = {
                  "description": "Studentský průkaz ISIC (sleva do 26 let)."},
         "sk_free": {"type": "boolean", "default": False,
                     "description": "Slovenská 100% sleva na vlaky ZSSK."},
+        "in_karta": {"type": "integer", "enum": [0, 25, 50], "default": 0, "description": "In Karta ČD se slevou 25 nebo 50 %."},
         "dticket": {"type": "boolean", "default": False,
                     "description": "Deutschlandticket (regionální vlaky, autobusy a MHD v Německu)."},
         "cards": {
@@ -151,6 +153,7 @@ TOOLS: list[dict[str, Any]] = [
                 "isic": {"type": "boolean", "default": False, "description": "ISIC karta (pokud není zadáno `passengers`)."},
                 "sk_free": {"type": "boolean", "default": False, "description": "SK 100% sleva na ZSSK (pokud není zadáno `passengers`)."},
                 "dticket": {"type": "boolean", "default": False, "description": "Deutschlandticket (pokud není zadáno `passengers`)."},
+                "in_karta": {"type": "integer", "enum": [0, 25, 50], "default": 0, "description": "In Karta ČD se slevou 25 nebo 50 %."},
                 "passengers": {
                     "type": "array", "minItems": 1, "maxItems": 9, "items": _PASSENGER_SCHEMA,
                     "description": "Skupina cestujících (přepíše jednotlivé parametry age/isic/sk_free/dticket).",
@@ -237,6 +240,7 @@ TOOLS: list[dict[str, Any]] = [
                 "isic": {"type": "boolean", "default": False, "description": "ISIC karta."},
                 "sk_free": {"type": "boolean", "default": False, "description": "SK 100% sleva."},
                 "dticket": {"type": "boolean", "default": False, "description": "Deutschlandticket."},
+                "in_karta": {"type": "integer", "enum": [0, 25, 50], "default": 0, "description": "In Karta ČD se slevou 25 nebo 50 %."},
                 "passengers": {"type": "array", "minItems": 1, "maxItems": 9, "items": _PASSENGER_SCHEMA},
                 "providers": {"type": "array", "items": {"type": "string"}, "description": "Volitelný seznam dopravců."},
             },
@@ -330,6 +334,8 @@ def _build_passenger(item: dict[str, Any]) -> Passenger:
         cards.append(DiscountCard.ISIC)
     if item.get("sk_free"):
         cards.append(DiscountCard.SK_FREE)
+    if str(item.get("in_karta") or "") in ("25", "50"):
+        cards.append(DiscountCard(f"cz_in_{item['in_karta']}"))
     if item.get("dticket"):
         cards.append(DiscountCard.DE_DEUTSCHLANDTICKET)
     for raw in item.get("cards") or ():
@@ -553,6 +559,7 @@ async def _tool_search(args: dict[str, Any], *, force_connections_only: bool = F
         provider_names,
         filter_spec=filter_spec,
         hack_names=hack_names,
+        memory=SHARED,
     )
     try:
         result: SearchResult = await engine.search(

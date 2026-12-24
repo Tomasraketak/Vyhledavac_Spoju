@@ -27,6 +27,7 @@ from tkinter import messagebox, ttk
 from typing import Any
 
 from .engine import SearchEngine
+from .memory import SHARED
 from .models import (
     DiscountCard,
     Journey,
@@ -203,6 +204,10 @@ class App(tk.Tk):
         self.var_isic = tk.BooleanVar(value=False)
         tk.Checkbutton(opts, text="ISIC", variable=self.var_isic, bg=CARD,
                        activebackground=CARD, font=("Segoe UI", 9)).pack(anchor=tk.W)
+        self.var_in25, self.var_in50 = tk.BooleanVar(value=False), tk.BooleanVar(value=False)
+        for text, var in (("In Karta 25", self.var_in25), ("In Karta 50", self.var_in50)):
+            tk.Checkbutton(opts, text=text, variable=var, bg=CARD,
+                           activebackground=CARD, font=("Segoe UI", 9)).pack(anchor=tk.W)
         self.var_dticket = tk.BooleanVar(value=False)
         tk.Checkbutton(opts, text="Deutschlandticket", variable=self.var_dticket, bg=CARD,
                        activebackground=CARD, font=("Segoe UI", 9)).pack(anchor=tk.W)
@@ -384,6 +389,8 @@ class App(tk.Tk):
             return None
 
         cards = tuple(card for card, on in ((DiscountCard.ISIC, self.var_isic.get()),
+                                            (DiscountCard.CZ_IN_50, self.var_in50.get()),
+                                            (DiscountCard.CZ_IN_25, self.var_in25.get()),
                                             (DiscountCard.DE_DEUTSCHLANDTICKET, self.var_dticket.get()))
                       if on)
         return SearchQuery(origin=origin, destination=destination, departure=when,
@@ -440,7 +447,7 @@ class App(tk.Tk):
 
     async def _run(self, query, providers, hacks, generation) -> None:
         engine = SearchEngine.build(providers, filter_spec=self._filter_spec(),
-                                    hack_names=hacks)
+                                    hack_names=hacks, memory=SHARED)
         for name in providers:
             self.events.put((generation, "provider", (name, "running", "")))
         try:

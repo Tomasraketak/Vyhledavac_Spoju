@@ -5,6 +5,7 @@ Dopravci jsou falešní, nic nesahá na síť ani na prohlížeč.
 
 from __future__ import annotations
 
+import asyncio
 import datetime as dt
 import json
 import threading
@@ -313,3 +314,27 @@ def test_cd_skips_places_without_railway():
 
     assert without_rail("Domanín, Vrchy")
     assert not without_rail("Třeboň") and not without_rail("Praha") and not without_rail("Wien")
+
+
+def test_snapshots_are_throttled_but_the_last_one_always_arrives():
+    """Deset odpovědí naráz = nejvýš dva snímky; konec se pošle hned."""
+    s = session(("RegioJet", "FlixBus"))
+    start = s.version
+
+    async def burst():
+        for _ in range(10):
+            s.on_partial(ProviderResult(provider="RegioJet", journeys=[]))
+        quick = s.version
+        await asyncio.sleep(web.PUBLISH_EVERY + 0.1)
+        assert quick - start <= 1 and s.version - quick <= 1
+        s.on_partial(ProviderResult(provider="FlixBus", journeys=[]))
+        s.finish()
+
+    asyncio.run(burst())
+    data = snapshot(s)
+    assert data["done"] and [p["status"] for p in data["providers"]] == ["empty", "empty"]
+
+
+def test_in_karta_reaches_the_query():
+    q = web.parse_query({"from": "Praha", "to": "Brno", "passengers": [{"age": 30, "inKarta": 50}, {"age": 30, "inKarta": "25"}]})
+    assert [p.cards for p in q.passengers] == [(DiscountCard.CZ_IN_50,), (DiscountCard.CZ_IN_25,)]
