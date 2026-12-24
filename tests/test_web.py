@@ -338,3 +338,12 @@ def test_snapshots_are_throttled_but_the_last_one_always_arrives():
 def test_in_karta_reaches_the_query():
     q = web.parse_query({"from": "Praha", "to": "Brno", "passengers": [{"age": 30, "inKarta": 50}, {"age": 30, "inKarta": "25"}]})
     assert [p.cards for p in q.passengers] == [(DiscountCard.CZ_IN_50,), (DiscountCard.CZ_IN_25,)]
+
+
+def test_cheaper_combinations_appear_before_all_hacks_finish():
+    s = web.SearchSession(query(), ["RegioJet"], ["split_ticket", "idos_complete"])
+    s.on_partial(ProviderResult(provider="RegioJet", journeys=[make_journey(provider="RegioJet", price=500)]))
+    s.on_hack("split_ticket", [make_journey(provider="ČD + ÖBB", price=300, dep=at(9))], True)
+    data = snapshot(s)
+    assert [j["price"] for j in data["journeys"]] == [500.0, 300.0]
+    assert data["hacks"] == {"done": 1, "total": 2} and not data["done"]

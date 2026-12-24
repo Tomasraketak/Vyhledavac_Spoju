@@ -38,7 +38,7 @@ from typing import Any
 
 from .. import calendar_scan, stations
 from ..browser import playwright_available
-from ..engine import SearchEngine
+from ..engine import SearchEngine, drop_priced_duplicates
 from ..hacks.ids_ticket import PASS_EXAMPLES, SYSTEMS as IDS_SYSTEMS
 from ..memory import SHARED
 from ..trace import collect as collect_trace
@@ -140,6 +140,9 @@ class SearchSession:
         self._published = 0.0
         self._scheduled = False
         self.live: dict[str, list[Journey]] = {}
+        #: Co už našly travel hacky (jméno → spoje) a které doběhly.
+        self.combos: dict[str, list[Journey]] = {}
+        self.hacks_done: set[str] = set()
         self.final: SearchResult | None = None
         self.status: dict[str, dict[str, Any]] = {
             name: {"name": name, "status": "running", "detail": "hledám…"} for name in providers
@@ -220,6 +223,18 @@ class SearchSession:
             self.status[name] = entry
             self.publish()
 
+    def on_hack(self, name: str, journeys: list[Journey], done: bool) -> None:
+        """Levnější kombinace ukazujeme hned, ne až doběhnou všechny hacky."""
+        with self.cond:
+            if self.done:
+                return
+            fresh = len(journeys) != len(self.combos.get(name, ()))
+            self.combos[name] = list(journeys)
+            if done:
+                self.hacks_done.add(name)
+            if fresh or done:
+                self.publish()
+
     def on_done(self, result: SearchResult) -> None:
         with self.cond:
             if self.done:
@@ -261,6 +276,8 @@ class SearchSession:
         pool = [j for name in self.providers for j in self.live.get(name, [])]
         if not pool:
             return []
+        if self.combos:
+            pool = drop_priced_duplicates(pool + [j for found in self.combos.values() for j in found])
         server_pipe, _ = _pipelines()
         pool = sort_journeys(pool, by="departure")
         pool = server_pipe.apply(pool, self.query)
@@ -317,6 +334,7 @@ class SearchSession:
                           "trainsOnly": query.trains_only,
                           "connectionsOnly": query.connections_only},
                 "providers": [self.status[name] for name in self.providers],
+                "hacks": {"done": len(self.hacks_done), "total": len(self.hacks)},
                 "problems": list(self.problems),
                 "journeys": items,
             }
@@ -497,6 +515,7 @@ class WebApp:
             with collect_trace(session.trace):
                 result = await engine.search(
                     session.query, on_partial=session.on_partial, on_progress=session.on_progress,
+                    on_hack=session.on_hack,
                     sort_by="departure", enable_hacks=bool(session.hacks))
             session.on_done(result)
         except Exception as exc:  # noqa: BLE001 - i tohle musí skončit v UI

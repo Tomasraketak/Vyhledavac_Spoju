@@ -191,12 +191,17 @@ class IdosCompleteHack(TravelHack):
         # jízdenky na kus cesty poslouží i jiným spojům se stejnými vlaky
         self._routes = [j for j in journeys if (j.provider == "IDS" and j.raw.get("plans"))
                         or (j.raw.get("partial") or {}).get("czk")]
+        found: list[Journey] = []
+
         async def one(n: int, journey: Journey, ask: SearchFn = search) -> list[Journey]:
             set_tag(f"#{n}")             # spoje běží souběžně – v trasování je rozliší číslo
             if ask is not search:
                 transfer.OFFLINE.set(True)       # z paměti: ani přestupy po síti
             try:
-                return await self._complete(query, journey, ask)
+                done = await self._complete(query, journey, ask)
+                found.extend(done)
+                self.publish(list(found))         # oceněný spoj ukázat hned
+                return done
             except Exception:
                 log.exception("idos_complete: dopočet selhal")
                 return []
@@ -214,22 +219,17 @@ class IdosCompleteHack(TravelHack):
         # strop hacku: aspoň TOTAL_TIME, u dlouhé cesty tolik, kolik dovolí engine
         engine_left = self._engine_time_left() if callable(self._engine_time_left) else None
         self._hard_stop = time.monotonic() + max(TOTAL_TIME, engine_left or 0.0)
-        found: list[Journey] = []
-        for part in await asyncio.gather(*(one(n, j) for n, j in enumerate(todo, 1))):
-            found.extend(part)
+        await asyncio.gather(*(one(n, j) for n, j in enumerate(todo, 1)))
         # další spoje už bez dotazů – jen z odpovědí, které přišly (FlixBus
         # Olomouc → Katovice a IC Katovice → Varšava známe z dřívějších kusů)
         later = _distinct_trips(later, [*journeys, *found])
         if later:
             trace(f"… dalších {len(later)} spojů oceňuji jen z už známých odpovědí (bez dotazů)")
             try:
-                parts = await asyncio.wait_for(asyncio.gather(
+                await asyncio.wait_for(asyncio.gather(
                     *(one(n, j, _memory) for n, j in enumerate(later, len(todo) + 1))), MEMORY_TIME)
             except asyncio.TimeoutError:
                 trace("⚠ oceňování z paměti nestihlo – nechávám, co je")
-                parts = []
-            for part in parts:
-                found.extend(part)
         try:
             found.extend(await self._cheaper_sellers(query, journeys))
         except Exception:

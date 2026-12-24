@@ -166,3 +166,39 @@ async def test_foreign_provider_gets_local_city_names():
     query = SearchQuery(origin="Praha", destination="Lublaň", departure=at(8))
     await SearchEngine([foreign, czech]).search(query, enable_hacks=False)
     assert seen == {"Cizí": ("Praha", "Ljubljana"), "Český": ("Praha", "Lublaň")}
+
+
+@pytest.mark.asyncio
+async def test_sellers_without_prices_are_not_asked_forever():
+    """Kdo třikrát poslal spoje bez ceny, úspoře nepomůže – dál se ho neptáme."""
+    calls = []
+
+    class Priceless(FakeProvider):
+        async def search(self, query):
+            calls.append(query.destination)
+            return [make_journey(provider="Fake", origin=query.origin, destination=query.destination)]
+
+    engine = SearchEngine([Priceless()])
+    for town in ("Brno", "Břeclav", "Pardubice", "Kolín", "Olomouc"):
+        await engine._leg_search(SearchQuery(origin="Praha", destination=town, departure=at(8)))
+    assert calls == ["Brno", "Břeclav", "Pardubice"]
+
+
+@pytest.mark.asyncio
+async def test_cancelled_search_stops_asking_carriers():
+    """Zrušené hledání nesmí na pozadí dál posílat dotazy."""
+    finished = []
+
+    class Slow(FakeProvider):
+        async def search(self, query):
+            await asyncio.sleep(0.2)
+            finished.append(1)
+            return []
+
+    engine = SearchEngine([Slow()])
+    task = asyncio.create_task(engine.search(SearchQuery(origin="Praha", destination="Brno", departure=at(8))))
+    await asyncio.sleep(0.05)
+    task.cancel()
+    await asyncio.gather(task, return_exceptions=True)
+    await asyncio.sleep(0.3)
+    assert finished == []

@@ -37,6 +37,11 @@ from .registry import HACKS, PROVIDERS, load_plugins
 log = logging.getLogger(__name__)
 
 PartialCallback = Callable[[ProviderResult], None]
+#: Jméno hacku, co zatím našel a jestli už doběhl.
+HackCallback = Callable[[str, list[Journey], bool], None]
+#: Po tolika odpovědích se spoji, ale bez jediné ceny, se prodejce na dílčí
+#: úseky dál neptáme – pro výpočet úspory jsou k ničemu (ÖBB bez cen).
+UNPRICED_LIMIT = 3
 
 
 #: Zdroje, kterých se engine ptá u cesty po jednom městě (MHD).
@@ -95,6 +100,8 @@ class SearchEngine:
         self._leg_locks: dict[tuple, asyncio.Lock] = {}
         #: Dopravci, kteří při hledání úseků hlásili blokaci – dál se jich neptáme.
         self._leg_blocked: set[str] = set()
+        #: Kolik odpovědí se spoji, ale bez ceny, prodejce dal (``-1`` = ceny umí).
+        self._leg_unpriced: dict[str, int] = {}
         #: Prodejci, které hack výslovně chce (``only``), i když je uživatel nezapnul
         #: (ČD přes prohlížeč ve výchozím výběru není) – jen pro dotazy hacků.
         self._helpers: dict[str, Provider] = {}
@@ -142,6 +149,7 @@ class SearchEngine:
         *,
         on_partial: PartialCallback | None = None,
         on_progress: PartialCallback | None = None,
+        on_hack: HackCallback | None = None,
         sort_by: str = "departure",
         enable_hacks: bool = True,
     ) -> SearchResult:
@@ -188,6 +196,8 @@ class SearchEngine:
         direct = await self._run_providers(query, on_partial=on_partial,
                                            on_progress=on_progress, providers=active)
         result.extend(direct)
+        for answer in direct:
+            self._note_prices(answer)
         from .trace import trace
 
         slowest = sorted((r for r in direct if r.elapsed), key=lambda r: -r.elapsed)[:4]
@@ -197,7 +207,7 @@ class SearchEngine:
         if enable_hacks and self.hacks and city_trip is None and not query.connections_only:
             base = [j for r in direct for j in r.journeys]
             deadline = max(started + search_budget(query) - HACK_GRACE, time.monotonic() + HACK_MIN_TIME)
-            hacked = await self._run_hacks(query, base, deadline)
+            hacked = await self._run_hacks(query, base, deadline, on_hack)
             if hacked:
                 result.journeys.extend(hacked)
                 result.journeys = drop_priced_duplicates(result.journeys)
@@ -327,19 +337,25 @@ class SearchEngine:
 
         results: list[ProviderResult] = []
         tasks = [asyncio.create_task(one(p)) for p in providers]
-        for finished in asyncio.as_completed(tasks):
-            provider_result = await finished
-            results.append(provider_result)
-            if on_partial is not None:
-                try:
-                    on_partial(provider_result)
-                except Exception:
-                    log.exception("callback on_partial selhal")
+        try:
+            for finished in asyncio.as_completed(tasks):
+                provider_result = await finished
+                results.append(provider_result)
+                if on_partial is not None:
+                    try:
+                        on_partial(provider_result)
+                    except Exception:
+                        log.exception("callback on_partial selhal")
+        finally:
+            # zrušené hledání se dopravců dál neptá (dřív dotazy dobíhaly na pozadí,
+            # zdržovaly další hledání a padaly na už zavřeném spojení)
+            await _stop(tasks)
         return results
 
     # ---- travel hacky --------------------------------------------------------
     async def _run_hacks(self, query: SearchQuery, base: list[Journey],
-                         deadline: float | None = None) -> list[Journey]:
+                         deadline: float | None = None,
+                         on_hack: HackCallback | None = None) -> list[Journey]:
         """Hacky běží souběžně (dílčí dotazy sdílí přes ``_leg_search``).
 
         Do ``deadline`` smějí klást nové dotazy, pak dostávají jen odpovědi,
@@ -353,10 +369,20 @@ class SearchEngine:
 
         self._hack_deadline = deadline
 
+        def tell(hack: TravelHack, journeys: list[Journey], done: bool) -> None:
+            if on_hack is not None:
+                try:
+                    on_hack(hack.name, journeys, done)
+                except Exception:
+                    log.exception("callback on_hack selhal")
+
         async def one(hack: TravelHack) -> list[Journey]:
             started = time.monotonic()
+            hack.publish = lambda journeys: tell(hack, journeys, False)
             try:
-                return await hack.find(query, base, self._leg_search) or []
+                found = await hack.find(query, base, self._leg_search) or []
+                tell(hack, found, True)
+                return found
             except asyncio.CancelledError:
                 raise
             except Exception:
@@ -367,12 +393,12 @@ class SearchEngine:
 
         tasks = {asyncio.create_task(one(hack)): hack for hack in self.hacks}
         limit = None if deadline is None else max(1.0, deadline - time.monotonic()) + HACK_GRACE
-        done, pending = await asyncio.wait(tasks, timeout=limit)
-        for task in pending:
-            trace(f"⚠ hack {tasks[task].name} nestihl doběhnout – ukončen")
-            task.cancel()
-        if pending:
-            await asyncio.gather(*pending, return_exceptions=True)
+        try:
+            done, pending = await asyncio.wait(tasks, timeout=limit)
+            for task in pending:
+                trace(f"⚠ hack {tasks[task].name} nestihl doběhnout – ukončen")
+        finally:
+            await _stop(tasks)          # i při zrušeném hledání – ať nejdou další dotazy
         found: list[Journey] = []
         for task, hack in tasks.items():          # pořadí podle HACK_ORDER, ne podle doběhnutí
             if task in done and not task.cancelled() and task.exception() is None:
@@ -418,7 +444,8 @@ class SearchEngine:
             # jízdní řád bez ceny je pro výpočet úspory k ničemu. Zároveň
             # vynecháme ty, co potřebují prohlížeč: hacků je hodně a každý
             # start prohlížeče by trval déle než celé hledání.
-            skipped = self._skipped | self._leg_blocked
+            skipped = (self._skipped | self._leg_blocked
+                       | {n for n, count in self._leg_unpriced.items() if count >= UNPRICED_LIMIT})
             sellers = [
                 p for p in [*self.providers, *self._helpers_for(only, allow_browser)]
                 if p.provides_prices and p.name not in skipped
@@ -438,9 +465,18 @@ class SearchEngine:
                           + (" – na další úseky se ho už neptám" if r.blocked else ""))
                 if r.blocked:
                     self._leg_blocked.add(r.provider)
+                self._note_prices(r)
             journeys = [j for r in results for j in r.journeys]
             self._leg_cache[key] = journeys
             return journeys
+
+    def _note_prices(self, result: ProviderResult) -> None:
+        if not result.journeys or self._leg_unpriced.get(result.provider) == -1:
+            return
+        if any(j.price is not None for j in result.journeys):
+            self._leg_unpriced[result.provider] = -1
+        else:
+            self._leg_unpriced[result.provider] = self._leg_unpriced.get(result.provider, 0) + 1
 
     def _helpers_for(self, only: Sequence[str] | None, allow_browser: bool) -> list[Provider]:
         """Pomocní prodejci pro hack: ti z ``only``, kteří v hledání chybí."""
@@ -465,6 +501,15 @@ class SearchEngine:
 
     async def __aexit__(self, *exc: Any) -> None:
         await self.aclose()
+
+
+async def _stop(tasks: Iterable[asyncio.Task]) -> None:
+    """Zruší nedoběhlé úlohy a počká, až opravdu skončí."""
+    pending = [t for t in tasks if not t.done()]
+    for task in pending:
+        task.cancel()
+    if pending:
+        await asyncio.gather(*pending, return_exceptions=True)
 
 
 def search_budget(query: SearchQuery) -> float:
