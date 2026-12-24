@@ -191,21 +191,22 @@ python -m vyhledavac.gui
 
 ### MCP server (Claude Desktop, Claude Code, Antigravity)
 
-Vyhledávač obsahuje vestavěný **MCP (Model Context Protocol)** server bez dalších
-závislostí, takže ho lze přímo připojit k AI asistentům jako **Claude Desktop**,
-**Claude Code** nebo **Antigravity**.
+Po připojení se Clauda jen zeptáte („Najdi mi nejlevnější spojení z Prahy do
+Vídně zítra ráno“) a odpověď s cenami a odkazy ke koupi vypíše přímo do chatu.
 
-Hotovou konfiguraci s přesnou cestou k vašemu `.venv` vypíše:
+**Připojení na Windows:** dvojklik na `Pripojit-Claude.bat`. Jinde:
 
 ```bash
-.venv/bin/python -m vyhledavac.mcp --print-config
-# na Windows:
-.venv\Scripts\python.exe -m vyhledavac.mcp --print-config
+.venv/bin/python -m vyhledavac.mcp --install
 ```
 
-*(Stejnou konfiguraci najdete také přímo ve webovém rozhraní dole v sekci **MCP server (Claude / Antigravity)**.)*
+Doplní nastavení Claude Desktop (původní soubor uloží jako `.zaloha`)
+a přidá server do Claude Code, když je nainstalovaný. Claude Desktop pak
+úplně ukončete a znovu spusťte. Funguje to v aplikaci na počítači, kde je
+vyhledávač; web claude.ai a mobil se k programu na vašem počítači nedostanou.
 
-**Claude Desktop** (`claude_desktop_config.json`) a **Antigravity** (`mcp_config.json`):
+Ruční nastavení (Antigravity a další klienti) vypíše
+`python -m vyhledavac.mcp --print-config`:
 
 ```json
 {
@@ -213,17 +214,15 @@ Hotovou konfiguraci s přesnou cestou k vašemu `.venv` vypíše:
     "vyhledavac-spoju": {
       "command": "/cesta/k/Vyhledavac_Spoju/.venv/bin/python",
       "args": ["-m", "vyhledavac.mcp"],
-      "cwd": "/cesta/k/Vyhledavac_Spoju"
+      "env": {"PYTHONPATH": "/cesta/k/Vyhledavac_Spoju", "PYTHONUTF8": "1"}
     }
   }
 }
 ```
 
-**Claude Code**:
-
-```bash
-claude mcp add vyhledavac-spoju -- /cesta/k/Vyhledavac_Spoju/.venv/bin/python -m vyhledavac.mcp
-```
+Hledání odpoví nejpozději za 50 sekund (`max_seconds`), protože klienti delší
+volání utnou. Co se nestihlo, označí `complete: false`; další stejné volání
+naváže na to, co už program zjistil.
 
 **Volitelně Streamable HTTP** (pokud preferujete připojení přes lokální URL):
 
@@ -636,9 +635,12 @@ Trnava → Rotterdam: 8,3 min → 2,2–2,6 min.
 
 ### Šetrnost k dopravcům
 
-* **Paměť výsledků** (`memory.py`): tentýž dotaz se 5 minut znovu neposílá
-  a dva stejné dotazy naráz jdou ven jednou. Sdílí ji web i okenní aplikace
-  a MCP server v rámci jednoho běhu programu.
+* **Paměť výsledků** (`memory.py`): tentýž dotaz se hodinu znovu neposílá
+  a dva stejné dotazy naráz jdou ven jednou. Leží na disku
+  (`~/.cache/vyhledavac/odpovedi.sqlite`), takže přežije vypnutí programu
+  a sdílí ji web, MCP server, příkazová řádka i okenní aplikace. Chyby
+  a prázdné odpovědi se nepamatují. Aktuální cenu zjistí ve webu odkaz
+  *Zjistit ceny znovu*, v MCP parametr `refresh`.
 * **Společný limit na dopravce** pro celý program – kalendář a hledání
   dohromady nepřekročí rozestup dotazů ani počet souběžných spojení.
 * **Odmítnutý dotaz se neopakuje.** Po druhém odmítnutí v řadě má dopravce

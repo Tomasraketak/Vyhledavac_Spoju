@@ -128,7 +128,7 @@ async def test_tool_search_timetable_and_search_connections(monkeypatch):
             self.providers = providers
             self.hacks = hacks
 
-        async def search(self, query, *, sort_by="departure", enable_hacks=True):
+        async def search(self, query, *, sort_by="departure", enable_hacks=True, fresh=False, budget=None):
             seen_calls.append({
                 "query": query,
                 "providers": list(self.providers),

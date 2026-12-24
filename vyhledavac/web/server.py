@@ -148,6 +148,8 @@ class SearchSession:
             name: {"name": name, "status": "running", "detail": "hledám…"} for name in providers
         }
         self.problems: list[dict[str, Any]] = []
+        #: Zeptat se dopravců znovu, i když ceny z poslední hodiny známe.
+        self.fresh = False
         #: úvahy hacků (``vyhledavac.trace``) – kde se zkoušely lomy, u koho, co vyšlo
         self.trace: list[str] = []
         if not query.connections_only:
@@ -480,6 +482,7 @@ class WebApp:
                 if not old.done:
                     self.cancel(old)
             session = SearchSession(query, providers, hacks, unknown)
+            session.fresh = bool(body.get("fresh"))
             self.sessions[session.id] = session
             for stale in list(self.sessions)[:-6]:
                 self.sessions.pop(stale, None)
@@ -518,7 +521,7 @@ class WebApp:
                 result = await engine.search(
                     session.query, on_partial=session.on_partial, on_progress=session.on_progress,
                     on_hack=session.on_hack,
-                    sort_by="departure", enable_hacks=bool(session.hacks))
+                    sort_by="departure", enable_hacks=bool(session.hacks), fresh=session.fresh)
             session.on_done(result)
         except Exception as exc:  # noqa: BLE001 - i tohle musí skončit v UI
             log.exception("hledání selhalo")

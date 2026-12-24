@@ -14,6 +14,10 @@ Podporované transporty:
 Rychlý výpis hotové konfigurace pro Claude Desktop / Antigravity / Claude Code::
 
     python -m vyhledavac.mcp --print-config
+
+Připojení ke Claudovi na tomto počítači (viz ``mcp_install``)::
+
+    python -m vyhledavac.mcp --install
 """
 
 from __future__ import annotations
@@ -32,7 +36,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Sequence
 
-from . import __version__, calendar_scan, stations
+from . import __version__, calendar_scan, mcp_install, stations
 from .browser import playwright_available
 from .cli import DEFAULT_PROVIDERS, parse_when
 from .engine import TIMETABLE_SOURCES, SearchEngine
@@ -58,6 +62,11 @@ SUPPORTED_PROTOCOLS = ("2025-06-18", "2025-03-26", "2024-11-05")
 DEFAULT_PROTOCOL = "2025-03-26"
 DEFAULT_HTTP_PORT = 8766
 MAX_BODY_BYTES = 1_048_576
+#: Do kolika sekund odpovědět. Klienti delší volání utnou (běžně po 60 s) a
+#: výsledek by se ztratil; co se stihlo, zůstane v paměti pro další volání.
+DEFAULT_MAX_SECONDS = 50
+#: Kolik spojů projde filtry, než se jich do odpovědi vybere ``limit``.
+MAX_FOUND = 200
 DEFAULT_HACKS = (
     "split_ticket",
     "ids_ticket",
@@ -76,7 +85,12 @@ SERVER_INSTRUCTIONS = (
     "rychlý nástroj `search_timetable` (nebo `search_connections` s `connections_only=true`). "
     "Pro vyhledání cen, porovnání dopravců a travel hacků (lomené jízdenky, IDS) použij "
     "`search_connections`. Pro srovnání nejnižších cen v okolních dnech použij `price_calendar`. "
-    "Pro ověření přesného názvu zastávky nebo zón IDS použij `search_stations`."
+    "Pro ověření přesného názvu zastávky nebo zón IDS použij `search_stations`. "
+    "Odpověď uživateli vypiš jako přehlednou tabulku (odjezd, příjezd, doba, přestupy, čím se jede, cena, "
+    "odkaz ke koupi z `deep_link`) a zvýrazni nejlevnější a nejrychlejší spoj. U spoje složeného z více "
+    "jízdenek vypiš každou jízdenku z `tickets`. Ceny si program pamatuje hodinu; když je uživatel chce "
+    "zjistit znovu, použij `refresh=true`. Když je `complete` false, výsledek není úplný: zavolej nástroj "
+    "se stejnými parametry ještě jednou, naváže na to, co už zjistil. Chybějící cenu nikdy neodhaduj."
 )
 
 
@@ -122,7 +136,7 @@ TOOLS: list[dict[str, Any]] = [
                 "origin": {"type": "string", "description": "Výchozí město nebo zastávka (např. 'Praha', 'Brno hl. n.', 'Praha, Anděl')."},
                 "destination": {"type": "string", "description": "Cílové město nebo zastávka (např. 'Vídeň', 'Brno', 'Mnichov')."},
                 "date": {"type": "string", "description": "Datum odjezdu ve formátu YYYY-MM-DD nebo DD.MM.RRRR (výchozí dnes)."},
-                "time": {"type": "string", "description": "Čas odjezdu HH:MM (výchozí aktuální čas)."},
+                "time": {"type": "string", "description": "Čas odjezdu HH:MM. Bez něj se dnes hledá od teď a v jiný den po celý den."},
                 "connections_only": {
                     "type": "boolean", "default": False,
                     "description": "Pokud true, vyhledá pouze spojení (jízdní řád) bez zjišťování cen a bez travel hacků (1–3 s).",
@@ -142,6 +156,10 @@ TOOLS: list[dict[str, Any]] = [
                             "description": "Řazení výsledků."},
                 "limit": {"type": "integer", "minimum": 1, "maximum": 60, "default": 15,
                           "description": "Maximální počet vrácených spojů."},
+                "refresh": {"type": "boolean", "default": False,
+                            "description": "Zjistit ceny znovu u dopravců, i když je program zná z poslední hodiny."},
+                "max_seconds": {"type": "integer", "minimum": 15, "maximum": 280, "default": DEFAULT_MAX_SECONDS,
+                                "description": "Do kolika sekund vrátit, co se stihlo."},
                 "only_priced": {"type": "boolean", "default": False,
                                 "description": "Vrátit jen spoje se známou cenou (ignoruje se při connections_only=true)."},
                 "pareto": {"type": "boolean", "default": False,
@@ -476,6 +494,15 @@ def _providers_catalog() -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 #  Implementace nástrojů
 # ---------------------------------------------------------------------------
+def _pick(result: SearchResult, limit: int) -> list[Journey]:
+    """Prvních ``limit`` spojů; nejlevnější a nejrychlejší nesmí chybět, i když jedou později."""
+    chosen = list(result.journeys[:limit])
+    for best in (result.cheapest, result.fastest):
+        if best is not None and all(best is not j for j in chosen):
+            chosen.append(best)
+    return [j for j in result.journeys if any(j is c for c in chosen)]
+
+
 async def _tool_search(args: dict[str, Any], *, force_connections_only: bool = False) -> dict[str, Any]:
     load_plugins()
     origin = str(args.get("origin") or "").strip()
@@ -485,7 +512,11 @@ async def _tool_search(args: dict[str, Any], *, force_connections_only: bool = F
 
     connections_only = True if force_connections_only else bool(args.get("connections_only", False))
     departure = _parse_departure(args.get("date"), args.get("time"))
-    window_hours = float(args.get("window_hours", 12.0))
+    whole_day = not args.get("time") and departure.date() > dt.datetime.now(DEFAULT_TZ).date()
+    if whole_day:                    # „zítra“ bez hodiny = celý den, ne až od teď
+        departure = departure.replace(hour=5, minute=0, second=0, microsecond=0)
+    window_hours = float(args.get("window_hours") or (19.0 if whole_day else 12.0))
+    max_seconds = max(15.0, min(280.0, float(args.get("max_seconds") or DEFAULT_MAX_SECONDS)))
     if not 0 < window_hours <= 48:
         raise ValueError("'window_hours' musí být v rozmezí (0, 48].")
     limit = int(args.get("limit", 15))
@@ -543,7 +574,7 @@ async def _tool_search(args: dict[str, Any], *, force_connections_only: bool = F
         filter_spec.append("require_price")
     if args.get("pareto") and not connections_only:
         filter_spec.append("pareto")
-    filter_spec.append(("limit", {"count": limit}))
+    filter_spec.append(("limit", {"count": MAX_FOUND}))
 
     enable_hacks = False if connections_only else bool(args.get("enable_hacks", True))
     hack_names = list(DEFAULT_HACKS) if enable_hacks else []
@@ -563,13 +594,16 @@ async def _tool_search(args: dict[str, Any], *, force_connections_only: bool = F
     )
     try:
         result: SearchResult = await engine.search(
-            query, sort_by=sort_by, enable_hacks=enable_hacks
+            query, sort_by=sort_by, enable_hacks=enable_hacks,
+            fresh=bool(args.get("refresh", False)), budget=max_seconds,
         )
     finally:
         await engine.aclose()
 
     summary: dict[str, Any] = {
         "total_journeys": len(result.journeys),
+        "complete": not result.unfinished and not any(
+            "časový limit" in " ".join([r.error or "", *r.notes]) for r in result.provider_results),
         "connections_only": connections_only,
     }
     if result.fastest is not None:
@@ -623,7 +657,7 @@ async def _tool_search(args: dict[str, Any], *, force_connections_only: bool = F
         "summary": summary,
         "journeys": [
             _serialize_journey(j, connections_only=connections_only, include_stops=include_stops)
-            for j in result.journeys
+            for j in _pick(result, limit)
         ],
         "warnings": warnings,
         "failed_providers": failed,
@@ -1063,19 +1097,8 @@ def repo_root() -> Path:
 
 def build_client_configs(port: int = DEFAULT_HTTP_PORT) -> dict[str, Any]:
     """Vrátí hotové konfigurační úryvky pro Claude Desktop, Antigravity i Claude Code."""
-    import os
-
-    # Nepoužíváme .resolve() – na Linuxu/macOS je .venv/bin/python symlink na
-    # systémový Python a jeho rozbalením by se ztratilo virtuální prostředí.
-    python_bin = os.path.abspath(sys.executable)
-    if python_bin.lower().endswith("pythonw.exe"):
-        python_bin = python_bin[:-len("pythonw.exe")] + "python.exe"
-    cwd = str(repo_root())
-    stdio_entry = {
-        "command": python_bin,
-        "args": ["-m", "vyhledavac.mcp"],
-        "cwd": cwd,
-    }
+    stdio_entry = mcp_install.server_entry()
+    python = stdio_entry["command"]
     return {
         "stdio": {
             "mcpServers": {
@@ -1098,11 +1121,12 @@ def build_client_configs(port: int = DEFAULT_HTTP_PORT) -> dict[str, Any]:
                     "serverUrl": f"http://127.0.0.1:{port}/mcp",
                 },
             },
-            "startCommand": f'"{python_bin}" -m vyhledavac.mcp --http --port {port}',
+            "startCommand": f'"{python}" -m vyhledavac.mcp --http --port {port}',
         },
-        "claudeCodeCommand": f'claude mcp add vyhledavac-spoju -- "{python_bin}" -m vyhledavac.mcp',
-        "python": python_bin,
-        "cwd": cwd,
+        "claudeCodeCommand": "claude " + " ".join(
+            f'"{part}"' if set(part) & set(' \\()&') else part for part in mcp_install.claude_code_args()),
+        "python": python,
+        "cwd": str(repo_root()),
     }
 
 
@@ -1147,6 +1171,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--print-config", nargs="?", const="all",
                         choices=["all", "claude", "antigravity", "claude-code", "http"],
                         help="vypsat hotovou konfiguraci pro Claude Desktop / Antigravity / Claude Code a skončit")
+    parser.add_argument("--install", action="store_true",
+                        help="připojit server ke Claude Desktop a Claude Code na tomto počítači a skončit")
     parser.add_argument("-v", "--verbose", action="count", default=0,
                         help="podrobnější logy na stderr")
     return parser
@@ -1157,6 +1183,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.print_config is not None:
         _print_config(args.print_config, args.port)
         return 0
+
+    if args.install:
+        return mcp_install.install()
 
     level = logging.WARNING if args.verbose == 0 else (logging.INFO if args.verbose == 1 else logging.DEBUG)
     # Všechny logy striktně na stderr – stdout patří výhradně JSON-RPC protokolu!

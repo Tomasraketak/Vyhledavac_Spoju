@@ -318,10 +318,11 @@
     };
   }
 
-  async function startSearch(ev) {
+  async function startSearch(ev, fresh = false) {
     if (ev) ev.preventDefault();
     if (!S.providersOn) return toast('Načítám nastavení, zkuste to za okamžik.');
     const body = buildRequestBody();
+    if (fresh === true) body.fresh = true;
     if (!body.providers.length) return toast('Vyberte alespoň jeden zdroj dat.');
     store.set('roundTrip', fRet.value);
     if (!body.from || !body.to) return toast('Vyplňte odkud a kam.');
@@ -774,10 +775,10 @@
     let text;
     if (S.searching && waiting.length) text = `Odpovědělo ${done} z ${all.length}. Čekám na ${listed(waiting)}.`;
     else if (S.searching) text = `Všichni odpověděli. Zkouším cestu poskládat levněji${S.data.hacks && S.data.hacks.total ? ` (${S.data.hacks.done} z ${S.data.hacks.total} způsobů hotovo)` : ''}.`;
-    else text = `${ok} z ${all.length} dopravců ${pl(ok, 'má', 'mají', 'má')} na téhle trase spoje.${cached ? ` Odpovědi staré nejvýš 5 minut jsem použil znovu (${cached}).` : ''}`;
+    else text = `${ok} z ${all.length} dopravců ${pl(ok, 'má', 'mají', 'má')} na téhle trase spoje.${cached ? ` Odpovědi z poslední hodiny jsem použil znovu (${cached}).` : ''}`;
     put($('#progress'), `<div class="progress ${S.searching ? 'on' : ''}">
       ${S.searching ? `<div class="bar-track ${waiting.length ? '' : 'busy'}" role="progressbar" aria-label="Průběh hledání" aria-valuemin="0" aria-valuemax="${all.length}" aria-valuenow="${done}"><i style="inline-size:${all.length ? Math.round(done / all.length * 100) : 0}%"></i></div>` : ''}
-      <p>${esc(text)} <button type="button" class="link" data-act="sheet" data-key="sources">Kdo jak odpověděl</button></p></div>`);
+      <p>${esc(text)} <button type="button" class="link" data-act="sheet" data-key="sources">Kdo jak odpověděl</button>${!S.searching && cached ? ' <button type="button" class="link" data-act="refresh">Zjistit ceny znovu</button>' : ''}</p></div>`);
   }
 
   function renderProblems() {
@@ -1234,7 +1235,7 @@
       return `<section><div class="region"><h2>${esc(r.label)}</h2><button type="button" class="link" data-act="prov-region" data-key="${esc(r.key)}">${n === list.length ? 'Vypnout všechny' : 'Zapnout všechny'}</button></div>${list.map(row).join('')}</section>`;
     }).join('');
     return `<div class="sheet-tools"><button type="button" class="btn" data-act="prov-fast">Jen rychlí</button><button type="button" class="btn" data-act="prov-all">Zapnout všechny</button></div>
-      <p class="hint-text">Dopravce, který trasu neobsluhuje, se hledání nezdrží. Opakované dotazy do 5 minut beru z paměti, aby se weby dopravců nepřetěžovaly.</p>${groups}`;
+      <p class="hint-text">Dopravce, který trasu neobsluhuje, se hledání nezdrží. Ceny si pamatuju hodinu, aby se weby dopravců nepřetěžovaly.</p>${groups}`;
   }
 
   function settingsSheet() {
@@ -1245,7 +1246,7 @@
       <section><h2>Když něco nefunguje</h2><p class="hint-text">Soubor s diagnostikou obsahuje průběh posledního hledání. Pošlete ho místo snímků obrazovky.</p>
         <div class="sheet-tools">${S.sid ? `<button class="btn" type="button" data-act="diag-download">${icon('download', 15)}Stáhnout diagnostiku</button>` : ''}<button class="btn" type="button" data-act="diag" aria-expanded="${S.diagOpen}">${S.diagOpen ? 'Skrýt' : 'Zobrazit'} diagnostiku</button></div>
         ${S.diagOpen ? `<pre>${esc(diagText())}</pre><button class="btn" type="button" data-act="diag-copy">${icon('copy', 15)}Kopírovat</button>` : ''}</section>
-      <section><h2>Hledání z Clauda</h2><p class="hint-text">Vyhledávač jde připojit jako MCP server do Claude Desktop, Claude Code nebo Antigravity.</p>
+      <section><h2>Hledání z Clauda</h2><p class="hint-text">Vyhledávač jde připojit jako MCP server do Claude Desktop, Claude Code nebo Antigravity. Ve Windows stačí ve složce programu spustit <strong>Pripojit-Claude.bat</strong>, nastavení doplní sám.</p>
         ${cfg ? code('Claude Desktop a Antigravity', JSON.stringify(cfg.stdio, null, 2), 'stdio') + code('Claude Code', cfg.claudeCodeCommand, 'claudeCode') + code('Streamable HTTP', `${cfg.http.startCommand}\n\n${JSON.stringify({ mcpServers: cfg.http.mcpServers }, null, 2)}`, 'http')
           : '<button class="btn" type="button" data-act="mcp-show">Zobrazit nastavení</button>'}</section>`;
   }
@@ -1447,6 +1448,7 @@
     disable(key) { S.providersOn.delete(key); toast(`${key} je vypnutý pro další hledání.`); },
     toggle(key) { S.open = S.open === key ? null : key; },
     'diag-download'() { downloadDiag(); return false; },
+    refresh() { startSearch(null, true); return false; },
     'diag-copy'() {
       navigator.clipboard.writeText(diagText()).then(() => toast('Diagnostika je ve schránce.'), () => toast('Kopírování se nepovedlo – označte text ručně.'));
       return false;

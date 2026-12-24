@@ -193,6 +193,19 @@ class IdsIdosProvider(HttpProvider):
         self.cache.set(self.name, key, chosen, ttl=NAME_TTL)
         return chosen
 
+    async def _with_district(self, name: str) -> str:
+        """Jméno obce i s okresem, když je takových obcí víc (jinak beze změny)."""
+        if not name or CODE_MARK in name or "," in name or ";" in name:
+            return name
+        key = f"idos-town:{normalize(name)}"
+        cached = self.cache.get(self.name, key)
+        if cached:
+            return cached
+        page = await self.client.get_text(idos.SUGGEST, params=idos.suggest_params(name), referer=self.referer)
+        chosen = idos.pick_town(idos.parse_suggest(page), name) or name
+        self.cache.set(self.name, key, chosen, ttl=NAME_TTL)
+        return chosen
+
     @staticmethod
     def _international(query: SearchQuery) -> bool:
         from .. import geo
@@ -269,8 +282,6 @@ class IdsIdosProvider(HttpProvider):
         )
 
     async def _idos(self, query: SearchQuery) -> list[idos.IdosConnection]:
-        connections: list[idos.IdosConnection] = []
-        when = query.departure
         target_count = max(12, min(query.max_results, 30)) if query.connections_only else PRICE_SCOPE_COUNT
         max_pages = 4 if query.connections_only else PAGES
         from .. import city
@@ -284,6 +295,18 @@ class IdsIdosProvider(HttpProvider):
             origin, destination = await asyncio.gather(
                 self._idos_name(query.origin), self._idos_name(query.destination)
             )
+        found = await self._pages(query, origin, destination, target_count, max_pages)
+        if not found:
+            # nic: jméno může mít víc obcí (Písek, Benešov) – zkusit ho i s okresem
+            exact = tuple(await asyncio.gather(self._with_district(origin), self._with_district(destination)))
+            if exact != (origin, destination):
+                found = await self._pages(query, *exact, target_count, max_pages)
+        return found
+
+    async def _pages(self, query: SearchQuery, origin: str, destination: str,
+                     target_count: int, max_pages: int) -> list[idos.IdosConnection]:
+        connections: list[idos.IdosConnection] = []
+        when = query.departure
         (origin, fc), (destination, tc) = _split_code(origin), _split_code(destination)
         for _ in range(max_pages):
             if len(connections) >= target_count:

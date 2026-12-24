@@ -66,6 +66,7 @@ def _fresh_cool_down():
     from vyhledavac.memory import SHARED
 
     COOL_DOWN.clear()
+    SHARED.disk = None            # testy nesahají na paměť uživatele
     SHARED.clear()
     yield
     COOL_DOWN.clear()

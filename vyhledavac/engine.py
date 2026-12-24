@@ -152,7 +152,12 @@ class SearchEngine:
         on_hack: HackCallback | None = None,
         sort_by: str = "departure",
         enable_hacks: bool = True,
+        fresh: bool = False,
+        budget: float | None = None,
     ) -> SearchResult:
+        """``fresh``: přímé spoje zjistit znovu, i když je paměť zná.
+        ``budget``: skončit nejpozději za tolik sekund s tím, co je (MCP klienti
+        delší volání utnou); co se nestihlo, je v ``result.unfinished``."""
         started = time.monotonic()
         if not query.connections_only:
             await self.converter.load()
@@ -194,7 +199,8 @@ class SearchEngine:
                     log.exception("callback on_partial selhal")
         active = [p for p in self.providers if p.name not in skipped_reasons]
         direct = await self._run_providers(query, on_partial=on_partial,
-                                           on_progress=on_progress, providers=active)
+                                           on_progress=on_progress, providers=active,
+                                           cap=None if budget is None else budget * 0.55, fresh=fresh)
         result.extend(direct)
         for answer in direct:
             self._note_prices(answer)
@@ -207,7 +213,11 @@ class SearchEngine:
         if enable_hacks and self.hacks and city_trip is None and not query.connections_only:
             base = [j for r in direct for j in r.journeys]
             deadline = max(started + search_budget(query) - HACK_GRACE, time.monotonic() + HACK_MIN_TIME)
-            hacked = await self._run_hacks(query, base, deadline, on_hack)
+            grace = HACK_GRACE
+            if budget is not None:
+                grace = budget * 0.12
+                deadline = min(deadline, started + budget - grace)
+            hacked = await self._run_hacks(query, base, deadline, on_hack, grace, result.unfinished)
             if hacked:
                 result.journeys.extend(hacked)
                 result.journeys = drop_priced_duplicates(result.journeys)
@@ -291,6 +301,7 @@ class SearchEngine:
         on_progress: PartialCallback | None = None,
         providers: Sequence[Provider] | None = None,
         cap: float | None = None,
+        fresh: bool = False,
     ) -> list[ProviderResult]:
         providers = self.providers if providers is None else providers
         if not providers:
@@ -317,7 +328,7 @@ class SearchEngine:
                 try:
                     asked = query if getattr(provider, "czech_names", False) else local_query(query)
                     run = lambda: provider.run(asked, progress)      # noqa: E731
-                    answer = run() if self.memory is None else self.memory.ask(provider.name, asked, run)
+                    answer = run() if self.memory is None else self.memory.ask(provider.name, asked, run, fresh)
                     return await asyncio.wait_for(answer, timeout=limit)
                 except asyncio.TimeoutError:
                     log.warning("%s: překročen časový limit %.0fs", provider.name, limit)
@@ -355,7 +366,8 @@ class SearchEngine:
     # ---- travel hacky --------------------------------------------------------
     async def _run_hacks(self, query: SearchQuery, base: list[Journey],
                          deadline: float | None = None,
-                         on_hack: HackCallback | None = None) -> list[Journey]:
+                         on_hack: HackCallback | None = None, grace: float | None = None,
+                         unfinished: list[str] | None = None) -> list[Journey]:
         """Hacky běží souběžně (dílčí dotazy sdílí přes ``_leg_search``).
 
         Do ``deadline`` smějí klást nové dotazy, pak dostávají jen odpovědi,
@@ -369,7 +381,10 @@ class SearchEngine:
 
         self._hack_deadline = deadline
 
+        so_far: dict[str, list[Journey]] = {}
+
         def tell(hack: TravelHack, journeys: list[Journey], done: bool) -> None:
+            so_far[hack.name] = list(journeys)
             if on_hack is not None:
                 try:
                     on_hack(hack.name, journeys, done)
@@ -392,7 +407,7 @@ class SearchEngine:
                 trace(f"⏱ hack {hack.name}: {time.monotonic() - started:.0f} s")
 
         tasks = {asyncio.create_task(one(hack)): hack for hack in self.hacks}
-        limit = None if deadline is None else max(1.0, deadline - time.monotonic()) + HACK_GRACE
+        limit = None if deadline is None else max(1.0, deadline - time.monotonic()) + (HACK_GRACE if grace is None else grace)
         try:
             done, pending = await asyncio.wait(tasks, timeout=limit)
             for task in pending:
@@ -406,6 +421,11 @@ class SearchEngine:
                 if produced:
                     log.info("hack %s našel %d variant", hack.name, len(produced))
                     found.extend(produced)
+            elif task in pending:
+                # nestihl to, ale co už průběžně ocenil, platí
+                found.extend(so_far.get(hack.name, ()))
+                if unfinished is not None:
+                    unfinished.append(hack.name)
         self._hack_deadline = None
         return found
 

@@ -520,6 +520,8 @@ class SearchResult:
     query: SearchQuery
     journeys: list[Journey] = field(default_factory=list)
     provider_results: list[ProviderResult] = field(default_factory=list)
+    #: Travel hacky, které časový limit utnul (výsledek nemusí být úplný).
+    unfinished: list[str] = field(default_factory=list)
 
     @property
     def failed_providers(self) -> list[ProviderResult]:

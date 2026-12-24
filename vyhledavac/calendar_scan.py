@@ -18,6 +18,7 @@ from typing import Any, Callable, Sequence
 
 from .cache import Cache, get_cache
 from .engine import SearchEngine
+from .memory import SHARED
 from .filters.base import FilterPipeline
 from .models import DEFAULT_TZ, Journey, Mode, SearchQuery
 from .money import CurrencyConverter, get_converter
@@ -169,6 +170,7 @@ async def scan_calendar(
         cache=cache,
         converter=converter,
         provider_timeout=per_day_timeout,
+        memory=SHARED,
     )
     await engine.converter.load()
 
