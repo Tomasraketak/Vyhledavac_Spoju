@@ -30,7 +30,7 @@ class _Sleepy(TravelHack):
 @pytest.mark.asyncio
 async def test_hacks_run_side_by_side_and_late_ones_are_stopped():
     engine = SearchEngine([], hacks=[_Sleepy("a", 0.3), _Sleepy("b", 0.3), _Sleepy("c", 30)])
-    query = SearchQuery(origin="Trnava", destination="Rotterdam", departure=at(10))
+    query = SearchQuery(origin="Trnava", destination="Rotterdam", departure=at(8))
     import vyhledavac.engine as eng
 
     grace, eng.HACK_GRACE = eng.HACK_GRACE, 0.5

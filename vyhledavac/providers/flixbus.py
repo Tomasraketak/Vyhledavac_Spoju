@@ -178,8 +178,7 @@ class FlixBusProvider(HttpProvider):
             results = trip.get("results") or {}
             for raw in results.values():
                 journey = self._to_journey(raw, payload, query, from_name, to_name)
-                # API vrací celý den – ve 4:15 při hledání od 8:00 by vyhrál „nejlevnější“
-                if journey is not None and query.within_window(journey.departure):
+                if journey is not None:       # celý den – dřívější vyřadí z výpisu engine
                     journeys.append(journey)
 
         if self._needs_escort(products) and journeys:

@@ -187,24 +187,15 @@ def test_flixbus_prices_finnish_buses():
     assert "FlixBus" in sellers_for("Rauma", "Vaasa", [leg])[0]
 
 
-def test_flixbus_keeps_asked_time(monkeypatch, journey_factory):
-    from vyhledavac.providers.flixbus import FlixBusProvider
+def test_search_keeps_asked_time(journey_factory):
+    from vyhledavac.engine import on_time
+    from vyhledavac.models import ProviderResult
 
-    def at(hour):
-        return dt.datetime(2027, 1, 19, hour, tzinfo=DEFAULT_TZ)
-
-    async def city(self, place, hint=None):
-        return place, place
-
-    async def call(self, *args):
-        return {"trips": [{"results": {"a": at(5), "b": at(9), "c": at(21)}}]}
-
-    monkeypatch.setattr(FlixBusProvider, "resolve_city", city)
-    monkeypatch.setattr(FlixBusProvider, "_call", call)
-    monkeypatch.setattr(FlixBusProvider, "_to_journey", lambda self, raw, *a: journey_factory(
-        dep=raw, arr=raw + dt.timedelta(hours=2), price=100))
-    found = asyncio.run(FlixBusProvider(cache=MemoryCache()).search(query("Glasgow", "Inverness", hour=8)))
-    assert [j.departure.hour for j in found] == [9]         # okno je 12 hodin od zadaného času
+    trips = [journey_factory(dep=dt.datetime(2027, 1, 19, h, tzinfo=DEFAULT_TZ),
+                             arr=dt.datetime(2027, 1, 19, h + 2, tzinfo=DEFAULT_TZ), price=100) for h in (5, 8, 9)]
+    answer = ProviderResult(provider="FlixBus", journeys=trips)
+    assert [j.departure.hour for j in on_time(answer, query("Glasgow", "Inverness", hour=8)).journeys] == [8, 9]
+    assert len(answer.journeys) == 3                        # paměť pro hacky zůstává celá
 
 
 def test_irish_rail_station_must_be_in_the_town(monkeypatch):

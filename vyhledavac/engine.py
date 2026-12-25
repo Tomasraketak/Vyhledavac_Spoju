@@ -198,9 +198,14 @@ class SearchEngine:
                 except Exception:
                     log.exception("callback on_partial selhal")
         active = [p for p in self.providers if p.name not in skipped_reasons]
-        direct = await self._run_providers(query, on_partial=on_partial,
-                                           on_progress=on_progress, providers=active,
+
+        def timely(tell: PartialCallback | None) -> PartialCallback | None:
+            return None if tell is None else lambda answer: tell(on_time(answer, query))
+
+        direct = await self._run_providers(query, on_partial=timely(on_partial),
+                                           on_progress=timely(on_progress), providers=active,
                                            cap=None if budget is None else budget * 0.55, fresh=fresh)
+        direct = [on_time(answer, query) for answer in direct]
         result.extend(direct)
         for answer in direct:
             self._note_prices(answer)
@@ -384,6 +389,7 @@ class SearchEngine:
         so_far: dict[str, list[Journey]] = {}
 
         def tell(hack: TravelHack, journeys: list[Journey], done: bool) -> None:
+            journeys = [j for j in journeys if j.departure >= query.departure]
             so_far[hack.name] = list(journeys)
             if on_hack is not None:
                 try:
@@ -395,7 +401,8 @@ class SearchEngine:
             started = time.monotonic()
             hack.publish = lambda journeys: tell(hack, journeys, False)
             try:
-                found = await hack.find(query, base, self._leg_search) or []
+                found = [j for j in await hack.find(query, base, self._leg_search) or []
+                         if j.departure >= query.departure]
                 tell(hack, found, True)
                 return found
             except asyncio.CancelledError:
@@ -551,6 +558,14 @@ def local_query(query: SearchQuery) -> SearchQuery:
     if (origin, destination) == (query.origin, query.destination):
         return query
     return dataclasses.replace(query, origin=origin, destination=destination)
+
+
+def on_time(answer: ProviderResult, query: SearchQuery) -> ProviderResult:
+    """Bez spojů, které odjíždějí dřív, než uživatel chce. FlixBus vrací celý den
+    a „nejlevnější“ by jel ve 4:15 při hledání od 8:00. Dopravce sám je nevyhazuje:
+    hackům se hodí spoj o pár minut dřív, než jede plánovaný úsek."""
+    kept = [j for j in answer.journeys if j.departure >= query.departure]
+    return answer if len(kept) == len(answer.journeys) else dataclasses.replace(answer, journeys=kept)
 
 
 def drop_priced_duplicates(journeys: list[Journey]) -> list[Journey]:
