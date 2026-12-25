@@ -923,6 +923,7 @@ python tools/build_stations.py            # --refresh = stáhnout zdroje znovu
 | Údaj | Zdroj |
 |---|---|
 | evropská sídla nad 1 000 obyvatel, česká a místní jména (`data/cities.json.gz`, `python tools/build_cities.py`) | [GeoNames](https://www.geonames.org/) (CC BY 4.0) |
+| spolkové země německých sídel (`data/de_laender.json.gz`, `python tools/build_laender.py`) | [GeoNames](https://www.geonames.org/) (CC BY 4.0) |
 | autobusové zastávky, okres, počet spojů | CIS JŘ – JDF, [portal.cisjr.cz](https://portal.cisjr.cz/pub/jdf/) |
 | vlakové stanice a zastávky, počet vlaků | CIS JŘ – CZPTT, [portal.cisjr.cz](https://portal.cisjr.cz/pub/draha/celostatni/szdc/) |
 | kraj stanic, plné názvy a počty obyvatel obcí | © přispěvatelé [OpenStreetMap](https://www.openstreetmap.org/copyright) (ODbL), Overpass API |
@@ -1226,6 +1227,34 @@ do sousedních zemí („vybrané přesahy“) hack nezná, ověřte je u svazu.
 | Magyarország24 | 4 999 Ft / os. | 24 h | vlaky bez příplatku a autobusy Volánbusz |
 | KlimaTicket Ö (`--card at_klimaticket`) | předplatné | kdykoli | všechny vlaky, autobusy a MHD v Rakousku |
 | In Karta IN 100 (`--in-karta 100`) | předplatné | kdykoli | všechny vlaky ČD |
+
+**Německé zemské a přeshraniční jízdenky** (`vyhledavac/passes_de.py`, ceny 2. třídy
+ověřené 25. 12. 2026 na webech dopravců a svazů; „→“ = cena od 1. 1. 2027):
+
+| Jízdenka | Cena | Kdy a kde |
+|---|---|---|
+| Baden-Württemberg-Ticket | 28 € + 9 € za další | celý den, i MHD |
+| Brandenburg-Berlin-Ticket (Nacht) | 36,50 → 37,90 € (27 → 28 €) za skupinu do 5 osob | všední dny od 9:00; i MHD, i do Štětína |
+| Mecklenburg-Vorpommern-Ticket | po–čt 26 € + 6 €, pá–ne 28 € + 7 € | jen vlaky |
+| Niedersachsen-Ticket (plus Groningen) | 31 € + 9 € (38–84 €) | celý den, i Brémy a Hamburk |
+| Sachsen- / Sachsen-Anhalt- / Thüringen-Ticket | 37 € + 9 € | všední dny od 9:00 |
+| Schleswig-Holstein-Ticket | od 2027 36 € + 6 € | všední dny od 9:00 |
+| 24hTicket NRW / 5 Personen / EinzelTicket / eezy | 39,80 → 41,80 € / 59,80 → 62,80 € / 25,80 → 27 € / strop 35,20 → 36,70 € | celé NRW, i MHD |
+| SH-Tarif Tageskarte / Kleingruppenkarte | 40,90 € / 49,90 € do 5 osob | Šlesvicko-Holštýnsko a Hamburk |
+| Regio120 / Regio120plus, Hopper, Bayern-Hopper | 24,50 / 32,50 €, 8,80 € (zpáteční 13,80 €), 20,20 € | jedna cesta za osobu, délka omezená |
+| Stadt-Land-Meer-Ticket (PLUS) | 31 € (40 €), zpáteční 47 € (61 €) | Berlín – Balt |
+| Elbe-Labe / Labe-Elbe | 28,50 / 40,50 / 59,50 €, v Česku 420 / 590 / 880 → 430 / 610 / 920 Kč | VVO a Ústecký kraj |
+| EgroNet | 33 € + 9 €, v Česku 200 + 100 Kč | Vogtland, Karlovarsko |
+| Bayern-Böhmen-Ticket, Prag-Spezial | 47 € + 16 €; Mnichov 68 €, Řezno 52 € | Bavorsko – Plzeň; do Prahy |
+| trilex-Tagesticket, Touren-Ticket, Bayerwald (+CZ), Guten Tag Ticket | 35 € + 9 €; 14,50 € + 10 €; 16 (21) €; 32 € + 12 € | jen vlaky daného dopravce / Bavorský les |
+| Usedom-Ticket, Dresden-Wrocław-Spezial | 24 → 25 € + 5 €; zpáteční 54–146 € | |
+| Bodensee Ticket, triregio (mini), Europass (Mini), Alsa+ 24h | 29–48 €; 22,30 → 27,90 € (10,70 → 13,40 €); 11 € (7,80 €); 43 / 26,50 € | pohraničí CH, AT, FR |
+| Veřejná doprava v Lucembursku | zdarma | 2. třída, autobusy, tramvaje |
+
+Spolkovou zemi stanice určuje `geo.land_of` podle souřadnic; když ji nezná, jízdenku nenabídne.
+Délka cesty u jízdenek s limitem km je opatrný odhad (vzdušná čára × 1,4). Chybí jízdenky, které
+se nepodařilo ověřit: Hessenticket, Rheinland-Pfalz/Saarland, Plus Westharz a Ostharz,
+Luxemburg-Spezial, Saar-Elsass, Saar-Lor-Lux, Euregio a Werdenfels + Innsbruck.
 
 Při hledání **tam i zpět** se síťová jízdenka počítá jednou, ne dvakrát
 (Praha – Ostrava a zpět tentýž den nejvýš 799 Kč s ČD). U skupiny se

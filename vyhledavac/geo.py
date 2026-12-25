@@ -8,6 +8,7 @@
   do Horního Dvořiště nebo Břeclavi;
 * ``AT_STATES`` / ``state_of`` – rakouské spolkové země stanic (kde platí
   zemské jízdenky), ``holidays`` – státní svátky (jízdenky platí jako o víkendu);
+* ``land_of`` – německá spolková země stanice (podle souřadnic);
 * ``PASSES`` – regionální síťové jízdenky (Einfach-Raus-Ticket, Bayern-Ticket,
   rakouské zemské Freizeit-Tickety), vstupní stanice z Česka, oblast,
   platnost a kategorie vlaků, ve kterých platí.
@@ -22,15 +23,19 @@ Skupinová víkendová jízdenka ČD 999 Kč (cd.cz), Bilet turystyczny 59 zł /
 Freizeitticket 19,90 € (s Vídní 29,60 €), Freizeit-Ticket OÖ 26,50 €
 a Salzburg 25 € (2 dospělí + 4 děti), Steiermark 15 €, Kärnten 14,90 €
 (dítě 7,90 €), Tagesticket Tirol 2Plus 42,60 €, VMOBIL MAXIMO 18,40 €.
+Německé zemské a přeshraniční jízdenky jsou v ``passes_de``.
 """
 
 from __future__ import annotations
 
 import datetime as dt
+import gzip
+import json
 import re
 from dataclasses import dataclass, replace
 from decimal import Decimal
 from functools import lru_cache
+from pathlib import Path
 
 from .normalize import normalize
 
@@ -136,7 +141,8 @@ _MARKED_RE = re.compile(r"\(([A-Z]{2,3})\)\s*$")
 _TRAIN_PREFIX_RE = re.compile(r"^\s*(?:Zug|DPN)\s+(?=[A-Z]{1,3}\s?\d)")
 #: „Weißenburg(Bay)“, „Schwandorf (Oberpf)“ – přídomky německých stanic.
 _GERMAN_SUFFIX_RE = re.compile(r"\((?:Bay|Oberpf|Oberfr|Mittelfr|Schwab|Württ|Baden|Sachs|Thür|Westf|Rheinl|Hess|"
-                               r"Han|Holst|Meckl|Oder|Main|Neckar|Saale|Elbe)\)\s*$")
+                               r"Han|Holst|Meckl|Oder|Main|Neckar|Saale|Elbe|Elster|Vogtl|Erzgeb|Pfalz|Saar|Oldb|"
+                               r"Altm|Dosse|Opf|Ofr|Obb|Allgäu|Schwarzw|Lahn|Ruhr)\)\s*$")
 _TRAIN_CAT_RE = re.compile(r"[A-Za-zäöüÄÖÜ]+")
 
 #: Index slov pro ``country_of``: první slovo fráze -> [(slova fráze, pořadí země, kód)].
@@ -443,6 +449,69 @@ def state_name(code: str) -> str:
     return _STATE_NAMES.get(code, code)
 
 
+# ---- německé spolkové země ---------------------------------------------------------
+#: Přídomek v závorce za jménem německé stanice -> spolková země („Neustadt(Sachs)“);
+#: řeky a pohoří, které jdou víc zeměmi (Lahn, Harz, Elster, Saale), tu záměrně nejsou.
+_LAND_BY_SUFFIX = {
+    "BW": ("Württ", "Wuertt", "Baden", "Württemberg", "Schwarzw", "Schwarzwald"),
+    "BY": ("Bay", "Bayern", "Oberpf", "Opf", "Oberfr", "Ofr", "Mittelfr", "Unterfr", "Schwab", "Schwaben",
+           "Obb", "Oberbay", "Niederbay", "Allgäu"),
+    "HE": ("Hess", "Hessen"), "NI": ("Han", "Hann", "Oldb", "Oldenburg"),
+    "NW": ("Westf", "Rheinl", "Westfalen", "Rheinland", "Ruhr"), "RP": ("Pfalz", "Rheinhess"),
+    "SL": ("Saar",), "SH": ("Holst", "Holstein", "Schleswig"), "BB": ("Mark", "Oder", "Dosse"),
+    "MV": ("Meckl", "Vorpommern"), "SN": ("Sachs", "Vogtl", "Erzgeb", "Sachsen", "Oberlausitz"),
+    "ST": ("Altm", "Anhalt"), "TH": ("Thür", "Thüringen", "Thuer")}
+_LAND_OF_SUFFIX = {word: land for land, words in _LAND_BY_SUFFIX.items() for word in words}
+#: Stanice, které databáze míst nezná nebo leží těsně u hranice země.
+_LAND_BY_NAME = {"bitterfeld": "ST", "flughafen ber": "BB", "berlin brandenburg airport": "BB",
+                 "brandenburg hbf": "BB", "ludwigshafen rhein hbf": "RP"}
+_SUFFIX_RE = re.compile(r"\(([^()]+)\)")
+
+
+@lru_cache(maxsize=1)
+def _land_points() -> list[tuple[float, float, str]]:
+    """Německá sídla (šířka, délka, spolková země) – ``tools/build_laender.py``."""
+    path = Path(__file__).with_name("data") / "de_laender.json.gz"
+    try:
+        points = json.loads(gzip.decompress(path.read_bytes()))["points"]
+    except (OSError, ValueError, KeyError):       # bez dat se zemské jízdenky jen nenabídnou
+        return []
+    return sorted((flat[i] / 100, flat[i + 1] / 100, land) for land, flat in points.items()
+                  for i in range(0, len(flat), 2))
+
+
+def land_at(lat: float, lon: float) -> str | None:
+    """Spolková země bodu: nejbližší sídlo do 1,5 km, jinak shoda tří nejbližších do 15 km."""
+    from bisect import bisect_left
+
+    points = _land_points()
+    near = sorted((km((lat, lon), p[:2]), p[2])
+                  for p in points[bisect_left(points, (lat - 0.14,)):bisect_left(points, (lat + 0.14,))]
+                  if abs(p[1] - lon) < 0.25)[:3]
+    if not near or near[0][0] > 15:
+        return None
+    if near[0][0] <= 1.5 or len({land for _, land in near}) == 1:
+        return near[0][1]
+    return None
+
+
+@lru_cache(maxsize=4096)
+def land_of(name: str) -> str | None:
+    """Německá spolková země stanice („SN“, „BY“ …); ``None`` = mimo Německo nebo nevíme."""
+    for suffix in _SUFFIX_RE.findall(name or ""):
+        if suffix.strip(" .") in _LAND_OF_SUFFIX:
+            return _LAND_OF_SUFFIX[suffix.strip(" .")]
+    known = _LAND_BY_NAME.get(normalize(name))
+    if known:
+        return known
+    from . import stations
+
+    place = stations.place(name)
+    if place is None or place.code != "DE" or place.lat is None or place.lon is None:
+        return None
+    return land_at(place.lat, place.lon)
+
+
 # ---- státní svátky (síťové jízdenky platí jako o víkendu) -----------------------
 def _easter(year: int) -> dt.date:
     """Velikonoční neděle (gregoriánský výpočet, anonymní algoritmus)."""
@@ -562,6 +631,19 @@ class RegionalPass:
     span: tuple[int, int] | None = None    # celý víkend: (od hodiny před volnem, do hodiny po něm)
     holidays_of: str | None = None    # podle kterých svátků (jinak ``country``)
     label: str | None = None          # oblast slovy
+    laender: tuple[str, ...] = ()     # německé spolkové země (``land_of``)
+    kraje: tuple[str, ...] = ()       # české kraje („Ústecký kraj“)
+    transit: tuple[str, ...] = ()     # země, jejichž zastávky cestou nevadí (jízdenka přes hranici)
+    start: tuple[str, ...] = ()       # jen pro cesty začínající v těchto zemích (cena v místní měně)
+    between: tuple[tuple[str, ...], ...] = ()   # jen mezi těmito dvěma skupinami stanic (klíčová slova)
+    max_km: int | None = None         # nejdelší cesta v tarifních km
+    since: dt.date | None = None      # platí (za tuto cenu) od …
+    to: dt.date | None = None         # … do včetně
+    days: tuple[int, ...] = ()        # jen v tyto dny v týdnu (0 = pondělí)
+    single: bool = False              # jednosměrná jízdenka – ne na cestu tam i zpět
+    round_trip: bool = False          # zpáteční jízdenka – jen na cestu tam i zpět
+    not_carriers: tuple[str, ...] = ()     # dopravci, u kterých neplatí
+    beyond_trains_only: bool = False  # za hranicí oblasti (``beyond``) jen vlaky, ne autobusy a MHD
     except_: str = "Neplatí v RJ/RJX/IC/EC/ICE/NJ ani u WESTbahn"
 
     @property
@@ -609,6 +691,10 @@ class RegionalPass:
 
     def valid_at(self, when: dt.datetime) -> bool:
         """Dá se s jízdenkou v tuto chvíli vyrazit? (Víkendy a svátky celý den.)"""
+        day = when.date()
+        if (self.since and day < self.since) or (self.to and day > self.to) \
+                or (self.days and day.weekday() not in self.days):
+            return False
         day_off = self._off(when.date())
         if self.span is not None:
             start, end = self.span
@@ -641,13 +727,16 @@ class RegionalPass:
 
     def train_ok(self, line: str) -> bool:
         category = train_category(line)
-        if category in self.not_categories:
+        # druh může být až v závorce: „27 (ICE 178)“ (linka U 27 v IDOSu)
+        if {category, *(w.upper() for w in _TRAIN_CAT_RE.findall(line or ""))} & set(self.not_categories):
             return False
         return not self.categories or category in self.categories
 
     def carrier_ok(self, carrier: str | None) -> bool:
         """Jede úsek dopravce, u kterého jízdenka platí? (Bez omezení vždy.)"""
         words = f" {normalize(carrier or '')} "
+        if any(f" {c} " in words for c in self.not_carriers):
+            return False
         return not self.carriers or any(f" {c} " in words for c in self.carriers)
 
     def covers(self, destination: str) -> bool:
@@ -656,6 +745,12 @@ class RegionalPass:
             n = " " + normalize(destination) + " "
             if any(f" {w} " in n for w in self.beyond):
                 return True
+        if self.between:
+            return self._side(destination) is not None
+        if self.kraje and _kraj_of(destination) in self.kraje:
+            return True
+        if self.laender:
+            return land_of(destination) in self.laender
         if self.states:
             return state_of(destination) in self.states
         if not self.area:
@@ -669,6 +764,11 @@ class RegionalPass:
         n = " " + normalize(destination) + " "
         return any(f" {w} " in n for w in self.area)
 
+    def _side(self, name: str) -> int | None:
+        """Do které ze dvou skupin (``between``) stanice patří?"""
+        n = " " + normalize(name) + " "
+        return next((i for i, words in enumerate(self.between) if any(f" {w} " in n for w in words)), None)
+
     def outside(self, name: str) -> bool:
         """Leží stanice prokazatelně mimo oblast? (Neznámá stanice ne.)"""
         if self.covers(name):
@@ -677,8 +777,10 @@ class RegionalPass:
             state = state_of(name)
             if state is not None:
                 return True
+        if self.laender and land_of(name) is not None:
+            return True
         country = country_of(name)
-        return country is not None and country != self.country
+        return country is not None and country != self.country and country not in self.transit
 
     def covers_legs(self, legs) -> bool:
         """Dá se celý úsek ``legs`` projet s touto jízdenkou? Druhy vlaků (a autobusů,
@@ -694,11 +796,20 @@ class RegionalPass:
                     return False
             elif not self.local or _COACHES.search(f"{leg.carrier} {leg.line}"):
                 return False
+            elif self.beyond_trains_only and not {land_of(leg.origin), land_of(leg.destination)} \
+                    <= set(self.laender):
+                return False
             names = [leg.origin, leg.destination, *(s.name for s in leg.stops)]
             if any(self.outside(name) for name in names):
                 return False
         first, last = rides[0].origin, rides[-1].destination
         if self.not_within and state_of(first) in self.not_within and state_of(last) in self.not_within:
+            return False
+        if self.start and country_of(first) not in self.start:
+            return False
+        if self.between and {self._side(first), self._side(last)} != {0, 1}:
+            return False
+        if self.max_km is not None and not _tariff_km(rides) <= self.max_km:
             return False
         return self.covers(first) and self.covers(last)
 
@@ -709,6 +820,32 @@ class RegionalPass:
         if self.states:
             return ", ".join(state_name(s) for s in self.states)
         return {"AT": "celé Rakousko", "DE": "Bavorsko"}.get(self.country, self.country)
+
+
+def _kraj_of(name: str) -> str | None:
+    """Český kraj stanice; cizí místa stejného jména („Benešov (AT)“) ne."""
+    from . import stations
+
+    if country_of(name) != "CZ":
+        return None
+    place = stations.rail_place(name)
+    return (place.kraj or None) if place is not None else None
+
+
+#: Trať je delší než vzdušná čára – opatrný odhad pro jízdenky s omezením v km.
+_DETOUR = 1.4
+
+
+def _tariff_km(rides) -> float:
+    """Horní odhad délky cesty v km (součet úseků vzdušnou čarou × přirážka na zákruty);
+    neznámá poloha = nekonečno, jízdenka s omezením délky se nenabídne."""
+    total = 0.0
+    for leg in rides:
+        distance = trip_km(leg.origin, leg.destination)
+        if distance is None:
+            return float("inf")
+        total += distance
+    return total * _DETOUR
 
 
 _REGIO_AT = ("R", "REX", "S", "CJX")
@@ -907,3 +1044,8 @@ PASSES = [
         url="https://www.cd.cz/jizdne/in-karta/default.htm",
         validity="vaše předplatné – všechny vlaky ČD ve 2. třídě, do povinně místenkových (SC) místenka"),
 ]
+
+# Německé zemské a přeshraniční jízdenky (hned za Bayern-Ticket).
+from .passes_de import passes as _passes_de  # noqa: E402 - potřebuje RegionalPass
+
+PASSES[2:2] = _passes_de()
