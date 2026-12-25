@@ -42,7 +42,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--time", help="čas odjezdu HH:MM (výchozí teď)")
     parser.add_argument("--age", type=int, default=26, help="věk cestujícího")
     parser.add_argument("--isic", action="store_true", help="mám ISIC")
-    parser.add_argument("--in-karta", choices=("25", "50"), help="mám In Kartu ČD se slevou 25 nebo 50 %%")
+    parser.add_argument("--in-karta", choices=("25", "50", "100"),
+                        help="mám In Kartu ČD se slevou 25 nebo 50 %%, nebo síťovou IN 100")
     parser.add_argument("--dticket", action="store_true",
                         help="mám Deutschlandticket (regionální vlaky, bus a MHD v Německu)")
     parser.add_argument("--card", action="append", default=[],

@@ -617,6 +617,8 @@ def _passenger(item: dict[str, Any]) -> Passenger:
                                         (DiscountCard.SK_FREE, item.get("skFree")),
                                         (DiscountCard.CZ_IN_25, str(item.get("inKarta")) == "25"),
                                         (DiscountCard.CZ_IN_50, str(item.get("inKarta")) == "50"),
+                                        (DiscountCard.CZ_IN_100, str(item.get("inKarta")) == "100"),
+                                        (DiscountCard.AT_KLIMATICKET, item.get("klima")),
                                         (DiscountCard.DE_DEUTSCHLANDTICKET, item.get("dTicket"))) if on)
     return Passenger(age=age, cards=cards, passes=_passes(item.get("passes")))
 

@@ -268,8 +268,8 @@ async def _until_border_train(client, candidate: Journey, destination: str) -> J
 @HACKS.register()
 class RegionalPassHack(TravelHack):
     name = "regional_pass"
-    label = ("Síťové jízdenky: ČD za hranici + Einfach-Raus / Bayern-Ticket / VOR, "
-             "v Rakousku zemské Freizeit-Tickety (jen regionální vlaky)")
+    label = ("Síťové jízdenky: celodenní a skupinová víkendová ČD, Einfach-Raus, Bayern-Ticket, "
+             "Quer-durchs-Land, rakouské, polské a maďarské – i za hranici s jízdenkou ČD")
     default_min_saving_pct = 5.0
 
     #: Nejvýš tolik různých vstupních stanic se ptáme ČD (prohlížeč).
@@ -278,30 +278,30 @@ class RegionalPassHack(TravelHack):
     async def find(self, query: SearchQuery, journeys: Sequence[Journey],
                    search: SearchFn) -> list[Journey]:
         baseline = self.baseline_price(journeys)
+        found = self._inside(query, journeys, baseline)
         if geo.country_of(query.origin) == "CZ":
-            found = await self._from_czechia(query, journeys, search, baseline)
-        else:
-            found = self._inside(query, journeys, baseline)
+            found += await self._from_czechia(query, journeys, search, baseline)
         return _best_per_departure(found)
 
     def _priced(self, query: SearchQuery, pass_: geo.RegionalPass):
-        price_eur = pass_.price(query.passengers)
-        if price_eur is None:
+        """(cena v měně jízdenky, v Kč) pro skupinu; ``None`` = jízdenka pro ni není."""
+        price = pass_.price(query.passengers)
+        if price is None:
             return None
-        pass_czk = get_converter().to_czk(price_eur, "EUR")
-        return None if pass_czk is None else (price_eur, pass_czk)
+        pass_czk = get_converter().to_czk(price, pass_.currency)
+        return None if pass_czk is None else (price, pass_czk)
 
     def _ticket(self, query: SearchQuery, pass_: geo.RegionalPass, legs, price) -> Journey:
-        price_eur, pass_czk = price
+        amount, pass_czk = price
         return Journey(provider=pass_.name, legs=list(legs), fare_status=FareStatus.PRICED,
-                       fares=[Fare(amount=price_eur, currency="EUR", amount_czk=pass_czk,
+                       fares=[Fare(amount=amount, currency=pass_.currency, amount_czk=pass_czk,
                                    label=pass_.name, tariff=f"{len(query.passengers)} os.")],
                        deep_link=pass_.url)
 
     @staticmethod
     def _warning(pass_: geo.RegionalPass) -> str:
         return (f"⚠️ {pass_.name} ({pass_.area_label}): {pass_.validity}. "
-                f"Neplatí v RJ/RJX/IC/EC/ICE/NJ ani u WESTbahn; ceny a přesahy ověřte na {pass_.url}.")
+                f"{pass_.except_}; ceny a přesahy ověřte na {pass_.url}.")
 
     async def _from_czechia(self, query: SearchQuery, journeys: Sequence[Journey],
                             search: SearchFn, baseline: Decimal | None) -> list[Journey]:
@@ -330,7 +330,7 @@ class RegionalPassHack(TravelHack):
                     if not self.is_worth_it(total, baseline):
                         continue
                     note = (f"🎟️ Jízdenka ČD do {entry} ({head.price:.0f} Kč) a dál {_paying(pass_, price)}"
-                            f" – zbytek cesty jede jen regionálními spoji ({_lines(legs)}).")
+                            f" – platí na zbytek cesty ({_lines(legs)}).")
                     journey = combine(f"ČD + {pass_.name}", [head, self._ticket(query, pass_, legs, price)],
                                       notes=[note, self._warning(pass_)])
                     if journey is not None:
@@ -345,7 +345,7 @@ class RegionalPassHack(TravelHack):
             if not pass_.covers(query.origin) or not pass_.covers(query.destination):
                 continue
             price = self._priced(query, pass_)
-            if price is None or not self.is_worth_it(price[1], baseline):
+            if price is None:
                 continue
             for journey in journeys:
                 if journey.is_hack or not journey.legs:
@@ -354,13 +354,15 @@ class RegionalPassHack(TravelHack):
                 if not (pass_.covers_legs(legs) and pass_.valid_at(legs[0].departure)
                         and pass_.valid_until(legs[0].departure, legs[-1].arrival)):
                     continue
-                if journey.price is not None and not self.is_worth_it(price[1], journey.price):
+                # spoj s cenou se poměřuje se sebou (levnější FlixBus nesmí skrýt levnější vlak),
+                # spoj bez ceny s nejlevnějším nalezeným
+                if not self.is_worth_it(price[1], baseline if journey.price is None else journey.price):
                     continue
                 was = journey.price if journey.price is not None else baseline
                 paying = _paying(pass_, price)
                 note = (f"🎟️ {paying[0].upper()}{paying[1:]}"
                         + (f" místo {was:.0f} Kč" if was is not None else "")
-                        + f" – spoj jede jen regionálními spoji ({_lines(legs)}).")
+                        + f" – platí v celém spoji ({_lines(legs)}).")
                 ticket = self._ticket(query, pass_, legs, price)
                 merged = combine(pass_.name, [ticket], notes=[note, self._warning(pass_)])
                 if merged is not None:
@@ -383,8 +385,11 @@ class RegionalPassHack(TravelHack):
 def _paying(pass_: geo.RegionalPass, price) -> str:
     """„Freizeit-Ticket Steiermark za 30 € (≈ 759 Kč)“, u předplatného „s vaším Deutschlandticketem“."""
     if pass_.card is not None:
-        return f"s vaším {pass_.name}em bez další jízdenky"
-    return f"{pass_.name} za {price[0]:.2f} € (≈ {price[1]:.0f} Kč)".replace(".00 €", " €")
+        return f"{pass_.paying} bez další jízdenky"
+    if pass_.currency == "CZK":
+        return f"{pass_.name} za {price[0]:.0f} Kč"
+    unit = {"EUR": "€", "PLN": "zł", "HUF": "Ft"}.get(pass_.currency, pass_.currency)
+    return f"{pass_.name} za {price[0]:.2f} {unit} (≈ {price[1]:.0f} Kč)".replace(f".00 {unit}", f" {unit}")
 
 
 def _lines(legs) -> str:

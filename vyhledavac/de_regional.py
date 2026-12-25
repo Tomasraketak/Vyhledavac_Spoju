@@ -173,7 +173,8 @@ async def regional_journey(run: Sequence[Leg], passengers: Sequence[Passenger],
         fare_status=FareStatus.PRICED,
         notes=[f"≈ Cena regionálních vlaků {first.origin} → {last.destination} je odhad podle pevného "
                f"ceníku ({label}, {eur:.2f} €). Jízdenku koupíte v automatu DB, v aplikaci DB Navigator "
-               "nebo na bahn.de; s Deutschlandticketem (63 €/měsíc) jedete bez příplatku."],
+               f"nebo na bahn.de; s Deutschlandticketem ({'66,80' if first.departure.year >= 2027 else '63'} "
+               "€/měsíc) jedete bez příplatku."],
         deep_link=deep_link(first.origin, last.destination, first.departure),
         raw={"estimate": True},
     )

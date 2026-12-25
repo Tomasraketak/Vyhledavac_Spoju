@@ -211,6 +211,10 @@ class App(tk.Tk):
         self.var_dticket = tk.BooleanVar(value=False)
         tk.Checkbutton(opts, text="Deutschlandticket", variable=self.var_dticket, bg=CARD,
                        activebackground=CARD, font=("Segoe UI", 9)).pack(anchor=tk.W)
+        self.var_in100, self.var_klima = tk.BooleanVar(value=False), tk.BooleanVar(value=False)
+        for text, var in (("In Karta 100", self.var_in100), ("KlimaTicket Ö", self.var_klima)):
+            tk.Checkbutton(opts, text=text, variable=var, bg=CARD,
+                           activebackground=CARD, font=("Segoe UI", 9)).pack(anchor=tk.W)
         self.var_regional = tk.BooleanVar(value=False)
         tk.Checkbutton(opts, text="Jen regionální vlaky (DE, AT)", variable=self.var_regional, bg=CARD,
                        activebackground=CARD, font=("Segoe UI", 9)).pack(anchor=tk.W)
@@ -391,6 +395,8 @@ class App(tk.Tk):
         cards = tuple(card for card, on in ((DiscountCard.ISIC, self.var_isic.get()),
                                             (DiscountCard.CZ_IN_50, self.var_in50.get()),
                                             (DiscountCard.CZ_IN_25, self.var_in25.get()),
+                                            (DiscountCard.CZ_IN_100, self.var_in100.get()),
+                                            (DiscountCard.AT_KLIMATICKET, self.var_klima.get()),
                                             (DiscountCard.DE_DEUTSCHLANDTICKET, self.var_dticket.get()))
                       if on)
         return SearchQuery(origin=origin, destination=destination, departure=when,
