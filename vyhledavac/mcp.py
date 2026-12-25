@@ -106,13 +106,13 @@ _PASSENGER_SCHEMA: dict[str, Any] = {
                  "description": "Studentský průkaz ISIC (sleva do 26 let)."},
         "sk_free": {"type": "boolean", "default": False,
                     "description": "Slovenská 100% sleva na vlaky ZSSK."},
-        "in_karta": {"type": "integer", "enum": [0, 25, 50], "default": 0, "description": "In Karta ČD se slevou 25 nebo 50 %."},
+        "in_karta": {"type": "integer", "enum": [0, 25, 50, 100], "default": 0, "description": "In Karta ČD se slevou 25 nebo 50 %, 100 = síťová IN 100."},
         "dticket": {"type": "boolean", "default": False,
                     "description": "Deutschlandticket (regionální vlaky, autobusy a MHD v Německu)."},
         "cards": {
             "type": "array",
             "items": {"type": "string", "enum": [c.value for c in DiscountCard if c is not DiscountCard.NONE]},
-            "description": "Další slevové karty (např. de_bahncard_25, at_vorteilscard).",
+            "description": "Další slevové karty (např. de_bahncard_25, at_vorteilscard, at_klimaticket).",
         },
         "passes": {
             "type": "object",
@@ -171,7 +171,7 @@ TOOLS: list[dict[str, Any]] = [
                 "isic": {"type": "boolean", "default": False, "description": "ISIC karta (pokud není zadáno `passengers`)."},
                 "sk_free": {"type": "boolean", "default": False, "description": "SK 100% sleva na ZSSK (pokud není zadáno `passengers`)."},
                 "dticket": {"type": "boolean", "default": False, "description": "Deutschlandticket (pokud není zadáno `passengers`)."},
-                "in_karta": {"type": "integer", "enum": [0, 25, 50], "default": 0, "description": "In Karta ČD se slevou 25 nebo 50 %."},
+                "in_karta": {"type": "integer", "enum": [0, 25, 50, 100], "default": 0, "description": "In Karta ČD se slevou 25 nebo 50 %, 100 = síťová IN 100."},
                 "passengers": {
                     "type": "array", "minItems": 1, "maxItems": 9, "items": _PASSENGER_SCHEMA,
                     "description": "Skupina cestujících (přepíše jednotlivé parametry age/isic/sk_free/dticket).",
@@ -258,7 +258,7 @@ TOOLS: list[dict[str, Any]] = [
                 "isic": {"type": "boolean", "default": False, "description": "ISIC karta."},
                 "sk_free": {"type": "boolean", "default": False, "description": "SK 100% sleva."},
                 "dticket": {"type": "boolean", "default": False, "description": "Deutschlandticket."},
-                "in_karta": {"type": "integer", "enum": [0, 25, 50], "default": 0, "description": "In Karta ČD se slevou 25 nebo 50 %."},
+                "in_karta": {"type": "integer", "enum": [0, 25, 50, 100], "default": 0, "description": "In Karta ČD se slevou 25 nebo 50 %, 100 = síťová IN 100."},
                 "passengers": {"type": "array", "minItems": 1, "maxItems": 9, "items": _PASSENGER_SCHEMA},
                 "providers": {"type": "array", "items": {"type": "string"}, "description": "Volitelný seznam dopravců."},
             },
@@ -352,7 +352,7 @@ def _build_passenger(item: dict[str, Any]) -> Passenger:
         cards.append(DiscountCard.ISIC)
     if item.get("sk_free"):
         cards.append(DiscountCard.SK_FREE)
-    if str(item.get("in_karta") or "") in ("25", "50"):
+    if str(item.get("in_karta") or "") in ("25", "50", "100"):
         cards.append(DiscountCard(f"cz_in_{item['in_karta']}"))
     if item.get("dticket"):
         cards.append(DiscountCard.DE_DEUTSCHLANDTICKET)

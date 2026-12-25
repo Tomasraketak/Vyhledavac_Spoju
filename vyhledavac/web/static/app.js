@@ -59,11 +59,11 @@
     const saved = store.get('pax', null);
     if (Array.isArray(saved) && saved.length) {
       return saved.slice(0, MAX_PAX).map(p => ({
-        age: Math.max(0, Math.min(120, parseInt(p.age, 10) || 0)), isic: !!p.isic, skFree: !!p.skFree, dTicket: !!p.dTicket,
-        inKarta: ['25', '50'].includes(String(p.inKarta)) ? String(p.inKarta) : '',
+        age: Math.max(0, Math.min(120, parseInt(p.age, 10) || 0)), isic: !!p.isic, skFree: !!p.skFree, dTicket: !!p.dTicket, klima: !!p.klima,
+        inKarta: ['25', '50', '100'].includes(String(p.inKarta)) ? String(p.inKarta) : '',
       }));
     }
-    return [{ age: store.get('age', 26), isic: store.get('isic', false), skFree: store.get('skFree', false), dTicket: false, inKarta: '' }];
+    return [{ age: store.get('age', 26), isic: store.get('isic', false), skFree: store.get('skFree', false), dTicket: false, klima: false, inKarta: '' }];
   }
   // Předplatné IDS: [{pax: index cestujícího | 'all', system: 'PID', zones: 'P, 0, B'}]
   function loadPasses() {
@@ -310,7 +310,7 @@
     const trainsOnly = S.modes.length === 1 && S.modes[0] === 'train';
     return {
       from: fFrom.value.trim(), to: fTo.value.trim(), date: fDate.value, time: fTime.value,
-      passengers: S.pax.map((p, i) => ({ age: Number(p.age), isic: p.isic, skFree: p.skFree, dTicket: p.dTicket, inKarta: p.inKarta || '', passes: passesFor(i) })),
+      passengers: S.pax.map((p, i) => ({ age: Number(p.age), isic: p.isic, skFree: p.skFree, dTicket: p.dTicket, klima: p.klima, inKarta: p.inKarta || '', passes: passesFor(i) })),
       providers, hacks: S.connectionsOnly ? [] : [...S.hacksOn], regional: S.regional,
       trainsOnly,
       connectionsOnly: S.connectionsOnly,
@@ -1166,7 +1166,7 @@
 
   function passengerSummary() {
     if (S.pax.length > 1) return `${S.pax.length} ${S.pax.length < 5 ? 'cestující' : 'cestujících'}`;
-    const p = S.pax[0], cards = [p.isic && 'ISIC', p.inKarta && `In Karta ${p.inKarta}`, p.skFree && 'SK zdarma', p.dTicket && 'D-Ticket', activePasses().length && 'předplatné'].filter(Boolean);
+    const p = S.pax[0], cards = [p.isic && 'ISIC', p.inKarta && `In Karta ${p.inKarta}`, p.skFree && 'SK zdarma', p.dTicket && 'D-Ticket', p.klima && 'KlimaTicket', activePasses().length && 'předplatné'].filter(Boolean);
     return `1 cestující, ${p.age} let${cards.length ? ` (${cards.join(', ')})` : ''}`;
   }
 
@@ -1187,10 +1187,11 @@
     const rows = S.pax.map((p, i) => `<fieldset class="person"><legend>${S.pax.length > 1 ? `${i + 1}. cestující` : 'Cestující'}</legend>
         <div class="person-top"><label class="age"><input type="number" inputmode="numeric" min="0" max="120" value="${esc(p.age)}" data-act="age" data-key="${i}" aria-label="Věk"> let</label><span>${esc(passengerCategory(p))}</span>
         ${S.pax.length > 1 ? `<button type="button" class="x" data-act="pax-del" data-key="${i}" aria-label="Odebrat ${i + 1}. cestujícího">${icon('x', 17)}</button>` : ''}</div>
-        <label class="pick-row">In Karta ČD <select data-act="pax-in" data-key="${i}">${[['', 'nemám'], ['25', 'sleva 25 %'], ['50', 'sleva 50 %']].map(([v, t]) => `<option value="${v}"${(p.inKarta || '') === v ? ' selected' : ''}>${t}</option>`).join('')}</select></label>
+        <label class="pick-row">In Karta ČD <select data-act="pax-in" data-key="${i}">${[['', 'nemám'], ['25', 'sleva 25 %'], ['50', 'sleva 50 %'], ['100', 'IN 100 (síťová)']].map(([v, t]) => `<option value="${v}"${(p.inKarta || '') === v ? ' selected' : ''}>${t}</option>`).join('')}</select></label>
         ${toggle('pax-isic', i, p.isic, 'ISIC', p.isic && Number(p.age) >= 26 ? 'Slevu dává jen do 26 let. Počítám cenu pro dospělého.' : 'Studentské jízdné do 26 let')}
         ${toggle('pax-sk', i, p.skFree, 'Vlaky ZSSK zdarma', S.providersOn && !S.providersOn.has('ZSSK') && p.skFree ? 'Uplatní ji jen ZSSK. Zapněte ji v Dopravcích.' : 'Registrovaní studenti do 26 let a senioři od 62')}
-        ${toggle('pax-dt', i, p.dTicket, 'Deutschlandticket', 'Regionální vlaky, autobusy a MHD v Německu')}</fieldset>`).join('');
+        ${toggle('pax-dt', i, p.dTicket, 'Deutschlandticket', 'Regionální vlaky, autobusy a MHD v Německu')}
+        ${toggle('pax-klima', i, p.klima, 'KlimaTicket Ö', 'Všechny vlaky, autobusy a MHD v Rakousku')}</fieldset>`).join('');
     return `${rows}${S.pax.length < MAX_PAX ? `<button type="button" class="btn" data-act="pax-add">${icon('plus', 16)}Přidat cestujícího</button>` : ''}
       <p class="hint-text">Cena je vždy za celou skupinu. ZSSK a ÖBB umějí cenu jen pro jednoho, ÖBB vždy pro dospělého bez slevy.</p>${passesSection()}`;
   }
@@ -1422,7 +1423,7 @@
     carrier(key) { S.off.has(key) ? S.off.delete(key) : S.off.add(key); },
     reset() { S.modes = [...ALL_GROUPS]; S.maxT = 'any'; S.buffer = 0; S.onlyPriced = false; S.off.clear(); },
     'reset-all'() { ACTIONS.reset(); S.pareto = false; S.sameDep = false; },
-    'pax-add'() { if (S.pax.length < MAX_PAX) S.pax.push({ age: 26, isic: false, skFree: false, dTicket: false, inKarta: '' }); },
+    'pax-add'() { if (S.pax.length < MAX_PAX) S.pax.push({ age: 26, isic: false, skFree: false, dTicket: false, klima: false, inKarta: '' }); },
     'pax-del'(key) {
       const k = Number(key);
       if (S.pax.length <= 1) return;
@@ -1436,6 +1437,7 @@
     'pass-del'(key) { S.passes.splice(Number(key), 1); },
     'pax-isic'(key) { const p = S.pax[Number(key)]; if (p) p.isic = !p.isic; },
     'pax-sk'(key) { const p = S.pax[Number(key)]; if (p) p.skFree = !p.skFree; },
+    'pax-klima'(key) { const p = S.pax[Number(key)]; if (p) p.klima = !p.klima; },
     'pax-dt'(key) { const p = S.pax[Number(key)]; if (p) p.dTicket = !p.dTicket; },
     provider(key) { S.providersOn.has(key) ? S.providersOn.delete(key) : S.providersOn.add(key); },
     'prov-fast'() { S.providersOn = new Set(S.meta.providers.filter(p => !p.browser).map(p => p.name)); },

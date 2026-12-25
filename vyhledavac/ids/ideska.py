@@ -40,6 +40,9 @@ def _data() -> dict[str, Any] | None:
     except (OSError, ValueError) as exc:
         log.warning("Tarif IDESKA se nepodařilo načíst: %s", exc)
         return None
+    # kalkulačka značí přesahy „A“ a „D“, jinde v programu jsou kódy AT a DE
+    data["zoneCountries"] = {zone: {"A": "AT", "D": "DE"}.get(code, code)
+                             for zone, code in data["zoneCountries"].items()}
     data["_relations"] = set(data.get("singleNetworkRelations", ()))
     return data
 
@@ -128,6 +131,30 @@ def fares(zone_from: str, zone_to: str, passenger: Passenger) -> list[IdsFare]:
             minutes = int(t["dayValidity"]) * 24 * 60
         out.append(IdsFare(SYSTEM, Decimal(str(info["price"])), minutes, t["name"], zone_from, zone_to))
     return out
+
+
+#: Síťové jízdné skupinové (až 5 osob, nejvýš 2 starší 18 let) – ceník IDESKA od 1. 7. 2026:
+#: (přesah do zemí, cena na 24 hodin); 72 h stojí dvakrát, 120 h třikrát tolik.
+GROUP_24 = ((frozenset(), "Jihočeská 24", 345), (frozenset({"DE"}), "Jihočeská 24 + Bavorsko", 495),
+            (frozenset({"AT"}), "Jihočeská 24 + Rakousko", 383),
+            (frozenset({"DE", "AT"}), "Jihočeská 24 + Bavorsko a Rakousko", 533))
+
+
+def group_ticket(zone_from: str, zone_to: str, passengers, minutes_needed: float) -> IdsFare | None:
+    """Skupinová Jihočeská 24 pro 2–5 osob; ``None`` = skupina se nevejde nebo nestačí doba."""
+    data = _data()
+    people = [p for p in passengers if p.age >= 6]             # do 6 let zdarma
+    if data is None or not 2 <= len(people) <= 5 or sum(p.age >= 18 for p in people) > 2 \
+            or minutes_needed > 1440:
+        return None
+    countries = data["zoneCountries"]
+    if zone_from not in countries or zone_to not in countries:
+        return None
+    abroad = {countries[zone_from], countries[zone_to]} - {"CZ"}
+    for where, name, price in GROUP_24:
+        if where == abroad:
+            return IdsFare(SYSTEM, Decimal(price), 1440, f"{name} (skupina až 5 osob)", zone_from, zone_to)
+    return None
 
 
 def _network_fits(name: str, abroad: set[str]) -> bool:

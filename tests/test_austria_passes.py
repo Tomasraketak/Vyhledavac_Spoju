@@ -125,7 +125,7 @@ async def test_weekend_trip_in_styria_with_freizeit_ticket():
     rex_tue = make_journey(provider="ÖBB", origin="Graz Hbf", destination="Leoben Hbf", dep=at(8, day=TUE),
                            arr=at(9, 10, TUE), price=1300, line="REX 1")
     tue = await RegionalPassHack().find(weekday, [rex_tue], search)
-    assert all(j.provider == "Einfach-Raus-Ticket" for j in tue)          # jen ERT (38 €) – ne Štýrsko
+    assert all(j.provider == "Einfach-Raus-Ticket" for j in tue)          # jen ERT (39 €) – ne Štýrsko
 
 
 @pytest.mark.asyncio

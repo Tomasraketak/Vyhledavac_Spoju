@@ -95,11 +95,13 @@ class DiscountCard(str, Enum):
     CZ_CHILD = "cz_child"
     CZ_IN_25 = "cz_in_25"        # In Karta 25 (ČD)
     CZ_IN_50 = "cz_in_50"        # In Karta 50 (ČD)
+    CZ_IN_100 = "cz_in_100"      # In Karta 100 (ČD): všechny vlaky ČD bez jízdenky
     SK_FREE = "sk_free"          # slovenská 100% sleva (studenti/senioři)
     AT_VORTEILSCARD = "at_vorteilscard"
     DE_BAHNCARD_25 = "de_bahncard_25"
     DE_BAHNCARD_50 = "de_bahncard_50"
     DE_DEUTSCHLANDTICKET = "de_deutschlandticket"   # předplatné: regionální spoje v Německu
+    AT_KLIMATICKET = "at_klimaticket"   # předplatné: veškerá doprava v Rakousku
 
 
 class FareCategory(str, Enum):

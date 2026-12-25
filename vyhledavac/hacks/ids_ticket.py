@@ -434,8 +434,13 @@ class IdsTicketHack(TravelHack):
             return None
         if any(not self._inside(s, system) for s in part):
             return None
-        return group_fare(query.passengers,
+        fare = group_fare(query.passengers,
                           lambda p: self._passenger_fare(route, system, i, j, minutes, p))
+        if system == ideska.SYSTEM and len(query.passengers) > 1:
+            offers = [ideska.group_ticket(a, b, query.passengers, minutes)
+                      for a in part[0].systems[system] for b in part[-1].systems[system]]
+            return min((f for f in (fare, *offers) if f is not None), key=lambda f: f.price, default=None)
+        return fare
 
     def _single_fare(self, route: list[RouteStop], system: str, i: int, j: int,
                      minutes: float, passenger: Passenger) -> IdsFare | None:

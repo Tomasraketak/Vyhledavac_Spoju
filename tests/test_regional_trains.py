@@ -82,7 +82,7 @@ async def test_deutschlandticket_inside_germany_replaces_db_ticket():
     found = await RegionalPassHack().find(query, [re_, ice], search)
     assert len(found) == 1 and found[0].departure == re_.departure
     assert found[0].price == Decimal(0) and "Deutschlandticket" in found[0].notes[0]
-    # bez Deutschlandticketu se nenabídne (Bayern-Ticket 34 € je dražší než 500 Kč)
+    # bez Deutschlandticketu se nenabídne (Bayern-Ticket 35 € je dražší než 500 Kč)
     plain = SearchQuery(origin="München Hbf", destination="Augsburg Hbf", departure=at(7))
     assert all(j.provider != "Deutschlandticket" for j in await RegionalPassHack().find(plain, [re_, ice], search))
 

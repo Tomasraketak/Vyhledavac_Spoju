@@ -1184,8 +1184,8 @@ hack na to upozorní; vystoupení dřív je na riziko cestujícího.
 ### Regionální síťové jízdenky (`regional_pass`)
 
 **Z Česka:** jízdenka ČD na první stanici za hranicí a dál síťová jízdenka –
-**Einfach-Raus-Ticket** (celé Rakousko, 2–5 osob 38/42/46/50 €, jen
-R/REX/S/CJX), **Bayern-Ticket** (34 € + 10 € za další osobu, RB/RE/S/ALX…),
+**Einfach-Raus-Ticket** (celé Rakousko, 2–5 osob 39/43/47/51 €, jen
+R/REX/S/CJX), **Bayern-Ticket** (35 € + 12 € za další osobu, až 3 děti 6–14 let zdarma, RB/RE/S/ALX…),
 **VOR Freizeitticket** (Dolní Rakousko a Burgenland 19,90 €, s Vídní 29,60 €
 za osobu, jen o víkendu a svátcích; vstup Gmünd, Hohenau, Bernhardsthal,
 Retz, Laa) nebo **Freizeit-Ticket OÖ** (Horní Rakousko přes Summerau).
@@ -1205,12 +1205,37 @@ a nevyjede z oblasti (podle spolkových zemí stanic, `geo.AT_STATES`):
 | Freizeit-Ticket Salzburg | 25 € / 2 dosp. + 4 děti | celý den do 3:00 | Salcbursko |
 | Tagesticket Tirol 2Plus | 42,60 € / 2 dosp. + 3 děti | celý den | Tyrolsko (VVT) |
 | VMOBIL MAXIMO | 18,40 € / os. | 24 h | celé Vorarlbersko |
-| Einfach-Raus-Ticket | 38–50 € / 2–5 os. | všední dny od 9:00, víkend celý | celé Rakousko, jen vlaky |
+| Einfach-Raus-Ticket | 39–51 € / 2–5 os. | všední dny od 9:00, víkend celý | celé Rakousko, jen vlaky |
 
 Státní svátky se počítají jako víkend (rakouské, u Bayern-Ticketu bavorské;
 Velikonoce se dopočítají). Děti do 6 let jezdí zdarma, rodinné jízdenky
-hlídají počet dospělých a dětí do 15 let. Ceny jsou z října 2026 – přesahy
+hlídají počet dospělých a dětí do 15 let. Ceny zemských jízdenek jsou z října 2026 – přesahy
 do sousedních zemí („vybrané přesahy“) hack nezná, ověřte je u svazu.
+
+**Další jízdenky** (ceny a podmínky ověřené 25. 12. 2026 na webu dopravce):
+
+| Jízdenka | Cena | Kdy | Kde |
+|---|---|---|---|
+| Celodenní jízdenka ČD | 799 Kč / os. | kterýkoli den do půlnoci | všechny vlaky ČD v ČR |
+| Skupinová víkendová jízdenka ČD | 999 Kč / až 5 osob, z toho 2 starší 15 let | So, Ne, svátky do půlnoci | všechny vlaky ČD v ČR |
+| Jihočeská 24 pro skupinu (IDESKA) | 345 Kč / až 5 osob, z toho 2 starší 18 let (+ Bavorsko 495, + Rakousko 383, obojí 533) | 24 h | celá síť IDESKA (počítá hack `ids_ticket`) |
+| Bayern-Ticket Nacht | 33 € + 9 € za další | 18:00–6:00 (Pá, So, před svátkem do 7:00) | Bavorsko |
+| Quer-durchs-Land-Ticket | 53 € + 14 € za další | všední dny od 9:00, víkend celý, do 3:00 | regionální vlaky v celém Německu |
+| Mini bilet turystyczny / Bilet turystyczny | 48 zł / 59 zł za os. | 18:00 před víkendem – 6:00 po něm | REGIO / + Arriva RP, KW, KMŁ, ŁKA |
+| Dolnośląski Bilet Weekendowy | 59 zł / os. | jako výše | REGIO a KD v Dolním Slezsku |
+| Magyarország24 | 4 999 Ft / os. | 24 h | vlaky bez příplatku a autobusy Volánbusz |
+| KlimaTicket Ö (`--card at_klimaticket`) | předplatné | kdykoli | všechny vlaky, autobusy a MHD v Rakousku |
+| In Karta IN 100 (`--in-karta 100`) | předplatné | kdykoli | všechny vlaky ČD |
+
+Při hledání **tam i zpět** se síťová jízdenka počítá jednou, ne dvakrát
+(Praha – Ostrava a zpět tentýž den nejvýš 799 Kč s ČD). U skupiny se
+porovnává s cenou téhož vlaku, takže ji levnější autobus neskryje.
+
+Záměrně chybí: *Bilet Weekendowy MAX* a *Razem w Polskę* (PKP Intercity je
+v platném tarifu ani nabídce nemá, ceny pocházely z tiskových zpráv z let
+2017–2018), *Skupinová víkendová jízdenka + Německo* (cd.cz ji vede jako
+ukončenou), krajské celodenní jízdenky ČD (platí podle čísel tratí, ne
+krajů) a *Megye24* (platí v jedné župě, župy stanic program nezná).
 
 ### Deutschlandticket a jen regionální vlaky
 

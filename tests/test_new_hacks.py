@@ -135,9 +135,9 @@ def test_same_train_or_transfer():
 # ---- regionální jízdenky -----------------------------------------------------------
 def test_regional_pass_rules():
     era, bayern = geo.PASSES[:2]
-    assert era.price(1) is None and era.price(3) == Decimal(42)          # jen skupina 2–5
-    assert [era.price(n) for n in (2, 4, 5, 6)] == [Decimal(38), Decimal(46), Decimal(50), None]
-    assert bayern.price(1) == Decimal(34) and bayern.price(3) == Decimal(54)
+    assert era.price(1) is None and era.price(3) == Decimal(43)          # jen skupina 2–5
+    assert [era.price(n) for n in (2, 4, 5, 6)] == [Decimal(39), Decimal(47), Decimal(51), None]
+    assert bayern.price(1) == Decimal(35) and bayern.price(3) == Decimal(59)
     assert era.train_ok("REX 7") and not era.train_ok("RJX 66")
     assert bayern.train_ok("ALX 84110") and not bayern.train_ok("EC 360")
     assert bayern.covers("München Hbf") and not bayern.covers("Berlin Hbf")

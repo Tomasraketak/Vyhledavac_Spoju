@@ -5,7 +5,9 @@ U každého spoje se spočítá, kolik stojí cesta tam a zpět stejnou trasou:
 * každá jízdenka spoje (část cesty) dvakrát – tam i zpátky stejně draho;
 * nebo místo ní **celodenní / 24hodinová jízdenka IDS** pro tutéž část, když
   vyjde levněji než dvě jednosměrné (IDESKA, PID, VDV… – podle zón trasy);
-* nebo jedna celodenní jízdenka IDS na celou cestu.
+* nebo jedna celodenní jízdenka IDS na celou cestu;
+* nebo **síťová jízdenka** (Celodenní jízdenka ČD, Einfach-Raus-Ticket, Bayern-Ticket…),
+  která platí i na cestu zpět – na celou cestu nebo její část.
 
 Vybere se nejlevnější kombinace. Jízdenka IDS platí na regionální vlaky
 a autobusy stejně jako jednosměrná (ne na EC/IC/railjety ani komerční
@@ -20,7 +22,7 @@ import logging
 from decimal import Decimal
 from typing import Any, Sequence
 
-from .models import DEFAULT_TZ, Journey, Leg, Mode, SearchQuery
+from .models import DEFAULT_TZ, Fare, FareStatus, Journey, Leg, Mode, SearchQuery
 
 log = logging.getLogger(__name__)
 
@@ -42,10 +44,38 @@ def _rides(legs: Sequence[Leg]) -> list[Leg]:
 
 
 def day_ticket(query: SearchQuery, legs: Sequence[Leg], minutes: float) -> Journey | None:
-    """Nejlevnější jízdenka IDS platná ``minutes`` minut na tuto část cesty (``None`` = není)."""
+    """Nejlevnější jízdenka IDS nebo síťová platná ``minutes`` minut na tuto část (``None`` = není)."""
+    rides = _rides(legs)
+    tickets = [t for t in (_ids_day_ticket(query, rides, minutes), _network_ticket(query, rides, minutes))
+               if t is not None]
+    return min(tickets, key=lambda t: t.price, default=None)
+
+
+def _network_ticket(query: SearchQuery, rides: Sequence[Leg], minutes: float) -> Journey | None:
+    """Nejlevnější síťová jízdenka dopravce, se kterou se dá v dané době jet tam i zpět."""
+    from . import geo
+    from .money import get_converter
+
+    if not rides:
+        return None
+    start, best = rides[0].departure, None
+    end = start + dt.timedelta(minutes=minutes)
+    for pass_ in geo.PASSES:
+        price = pass_.price(query.passengers)
+        if price is None or not (pass_.valid_at(start) and pass_.valid_until(start, end)
+                                 and pass_.covers_legs(rides)):
+            continue
+        czk = get_converter().to_czk(price, pass_.currency)
+        if czk is not None and (best is None or czk < best.price):
+            best = Journey(provider=pass_.name, legs=list(rides), fare_status=FareStatus.PRICED,
+                           fares=[Fare(amount=price, currency=pass_.currency, amount_czk=czk,
+                                       label=pass_.name)], deep_link=pass_.url)
+    return best
+
+
+def _ids_day_ticket(query: SearchQuery, rides: Sequence[Leg], minutes: float) -> Journey | None:
     from .hacks.idos_complete import ids_fare
 
-    rides = _rides(legs)
     if not rides or any(leg.mode not in (Mode.TRAIN, Mode.BUS, Mode.TRAM, Mode.METRO) for leg in rides):
         return None
     try:

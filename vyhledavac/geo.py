@@ -12,10 +12,13 @@
   rakouské zemské Freizeit-Tickety), vstupní stanice z Česka, oblast,
   platnost a kategorie vlaků, ve kterých platí.
 
-Ceny síťových jízdenek (říjen 2026, ověřte na oebb.at / bahn.de / u svazů):
-Einfach-Raus-Ticket 38/42/46/50 € pro 2–5 osob (jen regionální vlaky ÖBB:
-S, R, REX, CJX; ve všední dny od 9:00), Bayern-Ticket 34 € + 10 € za každou
-další osobu (max. 5; RB, RE, S, ALX, ag …; ve všední dny od 9:00), VOR
+Ceny síťových jízdenek. Ověřeno 25. 12. 2026 na webech dopravců:
+Einfach-Raus-Ticket 39/43/47/51 € pro 2–5 osob (oebb.at), Bayern-Ticket 35 €
++ 12 € za každou další osobu, Bayern-Ticket Nacht 33 € + 9 €,
+Quer-durchs-Land-Ticket 53 € + 14 € (bahn.de), Celodenní jízdenka ČD 799 Kč,
+Skupinová víkendová jízdenka ČD 999 Kč (cd.cz), Bilet turystyczny 59 zł / Mini
+48 zł, Dolnośląski Bilet Weekendowy 59 zł (polregio.pl), Magyarország24
+4 999 Ft (mavcsoport.hu). Ze října 2026 (ověřte u svazů): VOR
 Freizeitticket 19,90 € (s Vídní 29,60 €), Freizeit-Ticket OÖ 26,50 €
 a Salzburg 25 € (2 dospělí + 4 děti), Steiermark 15 €, Kärnten 14,90 €
 (dítě 7,90 €), Tagesticket Tirol 2Plus 42,60 €, VMOBIL MAXIMO 18,40 €.
@@ -25,7 +28,7 @@ from __future__ import annotations
 
 import datetime as dt
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from decimal import Decimal
 from functools import lru_cache
 
@@ -130,6 +133,10 @@ _MARKS = {"SL": "SI", "UK": "GB", "CS": "CZ", "SLO": "SI", "AUT": "AT", "DEU": "
 
 
 _MARKED_RE = re.compile(r"\(([A-Z]{2,3})\)\s*$")
+_TRAIN_PREFIX_RE = re.compile(r"^\s*(?:Zug|DPN)\s+(?=[A-Z]{1,3}\s?\d)")
+#: „Weißenburg(Bay)“, „Schwandorf (Oberpf)“ – přídomky německých stanic.
+_GERMAN_SUFFIX_RE = re.compile(r"\((?:Bay|Oberpf|Oberfr|Mittelfr|Schwab|Württ|Baden|Sachs|Thür|Westf|Rheinl|Hess|"
+                               r"Han|Holst|Meckl|Oder|Main|Neckar|Saale|Elbe)\)\s*$")
 _TRAIN_CAT_RE = re.compile(r"[A-Za-zäöüÄÖÜ]+")
 
 #: Index slov pro ``country_of``: první slovo fráze -> [(slova fráze, pořadí země, kód)].
@@ -143,6 +150,8 @@ for _rank, (_code, _words) in enumerate(_COUNTRY_WORDS.items()):
 
 def marked_country(name: str) -> str | None:
     """Země výslovně uvedená u jména stanice („Rybnik(PL)“, „Jesenice(SL)“)."""
+    if _GERMAN_SUFFIX_RE.search(name or ""):
+        return "DE"
     m = _MARKED_RE.search(name or "")
     if not m:
         return None
@@ -451,11 +460,19 @@ def _easter(year: int) -> dt.date:
 
 @lru_cache(maxsize=64)
 def holidays(year: int, country: str) -> frozenset[dt.date]:
-    """Státní svátky v Rakousku ("AT") a Bavorsku ("DE")."""
+    """Státní svátky: Rakousko ("AT"), Bavorsko ("DE"), celé Německo ("DE*"), Česko,
+    Polsko. V Německu i 24. a 31. 12. – zemské jízdenky tehdy platí jako o víkendu."""
     easter = _easter(year)
-    moving = {"AT": (1, 39, 50, 60), "DE": (-2, 1, 39, 50, 60)}.get(country, ())
+    moving = {"AT": (1, 39, 50, 60), "DE": (-2, 1, 39, 50, 60), "DE*": (-2, 1, 39, 50),
+              "CZ": (-2, 1), "PL": (1, 60)}.get(country, ())
     fixed = {"AT": ((1, 1), (1, 6), (5, 1), (8, 15), (10, 26), (11, 1), (12, 8), (12, 25), (12, 26)),
-             "DE": ((1, 1), (1, 6), (5, 1), (8, 15), (10, 3), (11, 1), (12, 25), (12, 26))}.get(country, ())
+             "DE": ((1, 1), (1, 6), (5, 1), (8, 15), (10, 3), (11, 1), (12, 24), (12, 25), (12, 26),
+                    (12, 31)),
+             "DE*": ((1, 1), (5, 1), (10, 3), (12, 24), (12, 25), (12, 26), (12, 31)),
+             "CZ": ((1, 1), (5, 1), (5, 8), (7, 5), (7, 6), (9, 28), (10, 28), (11, 17), (12, 24),
+                    (12, 25), (12, 26)),
+             "PL": ((1, 1), (1, 6), (5, 1), (5, 3), (8, 15), (11, 1), (11, 11), (12, 24), (12, 25),
+                    (12, 26))}.get(country, ())
     return frozenset([*(easter + dt.timedelta(days=d) for d in moving),
                       *(dt.date(year, m, d) for m, d in fixed)])
 
@@ -481,8 +498,9 @@ _REGIONAL_COUNTRIES = frozenset({"DE", "AT"})
 
 
 def train_category(line: str) -> str:
-    """Druh vlaku z označení linky: „REX 7“ → „REX“, „ICE123“ → „ICE“."""
-    m = _TRAIN_CAT_RE.match(line or "")
+    """Druh vlaku z označení linky: „REX 7“ → „REX“, „ICE123“ → „ICE“,
+    „Zug RE1“ a „DPN RB27“ (tak je píše ÖBB) → „RE“, „RB“."""
+    m = _TRAIN_CAT_RE.match(_TRAIN_PREFIX_RE.sub("", line or ""))
     return m.group(0).upper() if m else ""
 
 
@@ -501,6 +519,10 @@ def is_regional_leg(leg) -> bool:
 
 
 # ---- regionální síťové jízdenky --------------------------------------------------
+#: Dálkové a komerční autobusy – síťová jízdenka v nich neplatí ani tam, kde platí v autobusech.
+_COACHES = re.compile(r"flix|regiojet|student agency|leo express|blablacar|eurolines|citylink", re.I)
+
+
 @dataclass(frozen=True)
 class RegionalPass:
     """Síťová jízdenka na den (Einfach-Raus-Ticket, Bayern-Ticket, zemské
@@ -512,8 +534,8 @@ class RegionalPass:
     entries: tuple[str, ...]          # první stanice za hranicí z Česka (prázdné = jen cesty uvnitř oblasti)
     area: tuple[str, ...]             # klíčová slova cílů, kde jízdenka platí ("" = celá země / spolkové země)
     categories: tuple[str, ...]       # druhy vlaků, kde platí
-    first: Decimal                    # EUR za prvního (u rodinné jízdenky cena za skupinu)
-    extra: Decimal                    # EUR za každého dalšího
+    first: Decimal                    # cena za prvního (u rodinné jízdenky za skupinu) v ``currency``
+    extra: Decimal                    # za každého dalšího
     min_people: int
     max_people: int
     url: str
@@ -530,9 +552,29 @@ class RegionalPass:
     card: str | None = None           # předplatné (``DiscountCard``): kdo ho má, jede zdarma
     beyond: tuple[str, ...] = ()      # klíčová slova stanic za hranicí, kam jízdenka ještě platí
     validity: str = "ve všední dny od 9:00, o víkendu celý den"
+    currency: str = "EUR"
+    free_children: int = 0            # tolik dětí 6–14 let jede s platícím zdarma (Länder-Tickets)
+    carriers: tuple[str, ...] = ()    # jen vlaky (a autobusy) těchto dopravců – slova z ``Leg.carrier``
+    not_categories: tuple[str, ...] = ()   # druhy vlaků, kde neplatí (``categories`` prázdné = jinak všechny)
+    not_within: tuple[str, ...] = ()  # neplatí na cesty celé uvnitř této spolkové země
+    weekend_from: int = 0             # o víkendu a svátku až od (hodina; noční jízdenka 18)
+    weekend_until: int | None = None  # v pátek, sobotu a před svátkem platí déle než ``until``
+    span: tuple[int, int] | None = None    # celý víkend: (od hodiny před volnem, do hodiny po něm)
+    holidays_of: str | None = None    # podle kterých svátků (jinak ``country``)
+    label: str | None = None          # oblast slovy
+    except_: str = "Neplatí v RJ/RJX/IC/EC/ICE/NJ ani u WESTbahn"
+
+    @property
+    def paying(self) -> str:
+        """„s vaším Deutschlandticketem“ – jen předplatné."""
+        return {"In Karta IN 100": "s vaší In Kartou IN 100", "KlimaTicket Ö": "s vaším KlimaTicketem Ö"}.get(
+            self.name, f"s vaším {self.name}em")
+
+    def _off(self, day: dt.date) -> bool:
+        return is_day_off(day, self.holidays_of or self.country)
 
     def price(self, passengers) -> Decimal | None:
-        """Cena v EUR za skupinu; ``passengers`` = počet dospělých nebo ``Passenger``-y.
+        """Cena v ``currency`` za skupinu; ``passengers`` = počet dospělých nebo ``Passenger``-y.
         Děti do 6 let jezdí zdarma a nepočítají se. ``None`` = skupina se nevejde."""
         if self.card is not None:                             # předplatné (Deutschlandticket)
             if isinstance(passengers, int):
@@ -546,9 +588,13 @@ class RegionalPass:
         children = sum(1 for a in ages if a < 15)
         adults = len(ages) - children
         if self.max_adults is not None:                       # rodinná jízdenka
-            if not 1 <= adults <= self.max_adults or children > self.max_children:
+            if not 1 <= adults <= self.max_adults or children > self.max_children \
+                    or len(ages) > self.max_people:
                 return None
             return self.first
+        if self.free_children and ages:                       # děti zdarma, aspoň jeden platí
+            free = min(children, self.free_children, len(ages) - 1)
+            ages = ages[free:]
         if not self.min_people <= len(ages) <= self.max_people:
             return None
         if self.group:
@@ -563,10 +609,17 @@ class RegionalPass:
 
     def valid_at(self, when: dt.datetime) -> bool:
         """Dá se s jízdenkou v tuto chvíli vyrazit? (Víkendy a svátky celý den.)"""
-        day_off = is_day_off(when.date(), self.country)
+        day_off = self._off(when.date())
+        if self.span is not None:
+            start, end = self.span
+            day = dt.timedelta(days=1)
+            return (day_off or (when.hour >= start and self._off(when.date() + day))
+                    or (when.hour < end and self._off(when.date() - day)))
         if self.weekend_only:
             return day_off
-        return day_off or self.weekday_from is None or when.hour >= self.weekday_from
+        if day_off:
+            return when.hour >= self.weekend_from
+        return self.weekday_from is None or when.hour >= self.weekday_from
 
     def valid_until(self, start: dt.datetime, end: dt.datetime) -> bool:
         """Stihne se cesta, než jízdenka propadne?"""
@@ -574,12 +627,28 @@ class RegionalPass:
             return True                                       # měsíční předplatné
         if self.hours is not None:
             return end - start <= dt.timedelta(hours=self.hours)
-        midnight = dt.datetime.combine(start.date() + dt.timedelta(days=1), dt.time(),
-                                       tzinfo=start.tzinfo)
-        return end <= midnight + dt.timedelta(hours=self.until)
+        last, until = start.date() + dt.timedelta(days=1), self.until
+        if self.span is not None:                             # do rána prvního pracovního dne
+            until = self.span[1]
+            if not self._off(start.date()) and start.hour < until:
+                last = start.date()
+            while self._off(last):
+                last += dt.timedelta(days=1)
+        elif self.weekend_until is not None and (start.weekday() in (4, 5) or self._off(last)
+                                                 and last.weekday() < 5):
+            until = self.weekend_until
+        return end <= dt.datetime.combine(last, dt.time(until), tzinfo=start.tzinfo)
 
     def train_ok(self, line: str) -> bool:
-        return train_category(line) in self.categories
+        category = train_category(line)
+        if category in self.not_categories:
+            return False
+        return not self.categories or category in self.categories
+
+    def carrier_ok(self, carrier: str | None) -> bool:
+        """Jede úsek dopravce, u kterého jízdenka platí? (Bez omezení vždy.)"""
+        words = f" {normalize(carrier or '')} "
+        return not self.carriers or any(f" {c} " in words for c in self.carriers)
 
     def covers(self, destination: str) -> bool:
         """Leží stanice v oblasti jízdenky?"""
@@ -590,7 +659,13 @@ class RegionalPass:
         if self.states:
             return state_of(destination) in self.states
         if not self.area:
-            return country_of(destination) == self.country
+            country = country_of(destination)
+            if country != "CZ" and self.country == "CZ" and marked_country(destination) is None:
+                from . import stations         # Zliv, Břest … podle seznamu českých stanic
+
+                place = stations.rail_place(destination)
+                return place is not None and bool(place.kraj)
+            return country == self.country
         n = " " + normalize(destination) + " "
         return any(f" {w} " in n for w in self.area)
 
@@ -612,18 +687,25 @@ class RegionalPass:
         if not rides:
             return False
         for leg in rides:
+            if not self.carrier_ok(leg.carrier):
+                return False
             if leg.mode.value == "train":
                 if not self.train_ok(leg.line):
                     return False
-            elif not self.local:
+            elif not self.local or _COACHES.search(f"{leg.carrier} {leg.line}"):
                 return False
             names = [leg.origin, leg.destination, *(s.name for s in leg.stops)]
             if any(self.outside(name) for name in names):
                 return False
-        return self.covers(rides[0].origin) and self.covers(rides[-1].destination)
+        first, last = rides[0].origin, rides[-1].destination
+        if self.not_within and state_of(first) in self.not_within and state_of(last) in self.not_within:
+            return False
+        return self.covers(first) and self.covers(last)
 
     @property
     def area_label(self) -> str:
+        if self.label:
+            return self.label
         if self.states:
             return ", ".join(state_name(s) for s in self.states)
         return {"AT": "celé Rakousko", "DE": "Bavorsko"}.get(self.country, self.country)
@@ -634,32 +716,46 @@ _REGIO_AT = ("R", "REX", "S", "CJX")
 #: a Horního Rakouska (Horní Dvořiště → Summerau).
 _ENTRIES_NO = ("Gmünd NÖ", "Hohenau", "Bernhardsthal", "Retz", "Laa an der Thaya")
 
+#: Vlaky ČD (jízdní řády píší „ČD“, „České dráhy“ i „Ceske Drahy“).
+_CD = ("cd", "ceske drahy")
+#: Regionální vlaky v Německu (bez rakouských a českých kategorií; „R“ = tak píše
+#: německé regionální vlaky ČD: „R 4008“ je RE1 München – Nürnberg).
+_REGIO_DE = tuple(sorted(REGIONAL_TRAINS - {"REX", "CJX", "IR", "OS", "SP"}))
+#: První polské stanice za hranicí na tratích z Česka.
+_ENTRIES_PL = ("Międzylesie", "Chałupki", "Cieszyn")
+
+_BAYERN = RegionalPass(
+    "Bayern-Ticket", "DE",
+    entries=("Furth im Wald", "Bayerisch Eisenstein", "Schirnding", "Marktredwitz"),
+    area=("munchen", "muenchen", "mnichov", "regensburg", "rezno", "nurnberg", "nuernberg",
+          "norimberk", "passau", "pasov", "plattling", "landshut", "furth im wald", "cham",
+          "schwandorf", "weiden", "marktredwitz", "hof", "bayreuth", "bamberg", "wurzburg",
+          "augsburg", "ingolstadt", "rosenheim", "freilassing", "salzburg", "deggendorf",
+          "straubing", "zwiesel", "bayerisch eisenstein", "schirnding", "lindau",
+          "kufstein", "ulm", "sonneberg", "memmingen", "crailsheim", "reutte", "ehrwald"),
+    categories=_REGIO_DE,
+    first=Decimal(35), extra=Decimal(12), min_people=1, max_people=5, free_children=3, local=True,
+    except_="Neplatí v ICE/IC/EC", label="Bavorsko, Salzburg, Kufstein a Ulm",
+    url="https://www.bahn.de/angebot/regio/laender-tickets/bayern-ticket",
+    validity="1–5 osob a až 3 děti 6–14 let zdarma, ve všední dny od 9:00, o víkendu a svátcích "
+             "celý den, do 3:00 dalšího dne; i MHD a většina autobusů")
+
 PASSES = [
     RegionalPass(
         "Einfach-Raus-Ticket", "AT",
         entries=(*_ENTRIES_NO[:1], "Summerau", *_ENTRIES_NO[1:]),
         area=(), categories=_REGIO_AT,
-        first=Decimal(38), extra=Decimal(0), min_people=2, max_people=5,
-        group=((2, Decimal(38)), (3, Decimal(42)), (4, Decimal(46)), (5, Decimal(50))),
+        first=Decimal(39), extra=Decimal(0), min_people=2, max_people=5,
+        group=((2, Decimal(39)), (3, Decimal(43)), (4, Decimal(47)), (5, Decimal(51))),
+        not_within=("V",),
         url="https://www.oebb.at/de/tickets-kundenkarten/freizeit-urlaub/einfach-raus-ticket",
         validity="2–5 osob, ve všední dny od 9:00, o víkendu a svátcích celý den, do 3:00 dalšího dne; "
-                 "jen regionální vlaky ÖBB a Raaberbahn, ne autobusy a tramvaje"),
-    RegionalPass(
-        "Bayern-Ticket", "DE",
-        entries=("Furth im Wald", "Bayerisch Eisenstein", "Schirnding", "Marktredwitz"),
-        area=("munchen", "muenchen", "mnichov", "regensburg", "rezno", "nurnberg", "nuernberg",
-              "norimberk", "passau", "pasov", "plattling", "landshut", "furth im wald", "cham",
-              "schwandorf", "weiden", "marktredwitz", "hof", "bayreuth", "bamberg", "wurzburg",
-              "augsburg", "ingolstadt", "rosenheim", "freilassing", "salzburg", "deggendorf",
-              "straubing", "zwiesel", "bayerisch eisenstein", "schirnding", "lindau"),
-        categories=("RB", "RE", "S", "ALX", "AG", "BRB", "MEX", "OPB", "ERB", "IRE", "M"),
-        first=Decimal(34), extra=Decimal(10), min_people=1, max_people=5,
-        url="https://www.bahn.de/angebot/regio/laender-tickets/bayern-ticket",
-        validity="ve všední dny od 9:00, o víkendu a svátcích celý den, do 3:00 dalšího dne"),
+                 "jen regionální vlaky ÖBB a Raaberbahn, ne autobusy a tramvaje; ne na cesty jen po Vorarlbersku"),
+    _BAYERN,
     RegionalPass(
         "Deutschlandticket", "DE",
         entries=("Furth im Wald", "Bayerisch Eisenstein", "Schirnding", "Marktredwitz", "Bad Schandau"),
-        area=(), categories=tuple(sorted(REGIONAL_TRAINS - {"R", "REX", "CJX", "IR", "OS", "SP"})),
+        area=(), categories=_REGIO_DE,
         first=Decimal(0), extra=Decimal(0), min_people=1, max_people=9, weekday_from=None,
         local=True, card="de_deutschlandticket", beyond=("salzburg",),
         url="https://www.bahn.de/angebot/regio/deutschland-ticket",
@@ -723,4 +819,91 @@ PASSES = [
         url="https://www.vmobil.at/de/tickets",
         validity="za osobu, 24 hodin od začátku platnosti; vlaky a autobusy v celém Vorarlbersku "
                  "(levnější LOKAL 4,60 € / REGIO 9,20 € jen pro menší oblast)"),
+    # ---- ověřeno 25. 12. 2026 na webech dopravců -----------------------------------
+    replace(_BAYERN, name="Bayern-Ticket Nacht", first=Decimal(33), extra=Decimal(9),
+            weekday_from=18, weekend_from=18, until=6, weekend_until=7,
+            validity="1–5 osob a až 3 děti 6–14 let zdarma, od 18:00 do 6:00 (v pátek, sobotu a před "
+                     "svátkem do 7:00); i MHD a většina autobusů"),
+    RegionalPass(
+        "Quer-durchs-Land-Ticket", "DE",
+        entries=("Furth im Wald", "Bayerisch Eisenstein", "Schirnding", "Marktredwitz", "Bad Schandau"),
+        area=(), categories=_REGIO_DE, first=Decimal(53), extra=Decimal(14), min_people=1, max_people=5,
+        free_children=3, holidays_of="DE*", label="celé Německo", except_="Neplatí v ICE/IC/EC",
+        url="https://www.bahn.de/angebot/regio/quer-durchs-land-ticket",
+        validity="1–5 osob a až 3 děti 6–14 let zdarma, ve všední dny od 9:00, o víkendu a svátcích "
+                 "celý den, do 3:00 dalšího dne; jen regionální vlaky a S-Bahn, ne autobusy a MHD"),
+    RegionalPass(
+        "Celodenní jízdenka ČD", "CZ", entries=(), area=(), categories=(), carriers=_CD,
+        first=Decimal(799), extra=Decimal(799), min_people=1, max_people=9, currency="CZK",
+        weekday_from=None, until=0, label="celá ČR", except_="Neplatí u RegioJetu, Leo Expressu a Arrivy",
+        url="https://www.cd.cz/typy-jizdenek/vnitrostatni-jizdenky/-25903/",
+        validity="za osobu, kterýkoli den do půlnoci; všechny vlaky ČD ve 2. třídě, do povinně "
+                 "místenkových (SC) ještě místenka"),
+    RegionalPass(
+        "Skupinová víkendová jízdenka ČD", "CZ", entries=(), area=(), categories=(), carriers=_CD,
+        first=Decimal(999), extra=Decimal(0), min_people=1, max_people=5, max_adults=2, max_children=4,
+        currency="CZK", weekend_only=True, until=0, label="celá ČR",
+        except_="Neplatí u RegioJetu, Leo Expressu a Arrivy",
+        url="https://www.cd.cz/typy-jizdenek/vnitrostatni-jizdenky/-25923/",
+        validity="až 5 osob, z toho nejvýš 2 starší 15 let, jen v soboty, neděle a svátky do půlnoci; "
+                 "všechny vlaky ČD ve 2. třídě, do povinně místenkových (SC) ještě místenky"),
+    RegionalPass(
+        "Mini bilet turystyczny", "PL", entries=_ENTRIES_PL, area=(), categories=(),
+        carriers=("reg", "polregio", "przewozy regionalne"), not_categories=("IR", "SR"),
+        first=Decimal(48), extra=Decimal(48), min_people=1, max_people=9, currency="PLN", span=(18, 6),
+        label="celé Polsko", except_="Neplatí v IC/TLK/EIC/EIP, interREGIO ani superREGIO",
+        url="https://polregio.pl/pl/oferty-i-promocje/oferty-krajowe/bilet-turystyczny/",
+        validity="za osobu (na jméno), od 18:00 před víkendem nebo svátkem do 6:00 prvního pracovního "
+                 "dne; jen vlaky REGIO"),
+    RegionalPass(
+        "Bilet turystyczny", "PL", entries=_ENTRIES_PL, area=(), categories=(),
+        carriers=("reg", "polregio", "przewozy regionalne", "arriva rp", "kw", "koleje wielkopolskie",
+                  "kml", "koleje malopolskie", "lka", "lodzka kolej aglomeracyjna"),
+        not_categories=("IR", "SR"),
+        first=Decimal(59), extra=Decimal(59), min_people=1, max_people=9, currency="PLN", span=(18, 6),
+        label="celé Polsko", except_="Neplatí v IC/TLK/EIC/EIP, interREGIO, ŁKA Sprinter ani na trati na "
+                                     "letiště Kraków",
+        url="https://polregio.pl/pl/oferty-i-promocje/oferty-krajowe/bilet-turystyczny/",
+        validity="za osobu (na jméno), od 18:00 před víkendem nebo svátkem do 6:00 prvního pracovního "
+                 "dne; REGIO, Arriva RP, Koleje Wielkopolskie, Małopolskie a ŁKA"),
+    RegionalPass(
+        "Dolnośląski Bilet Weekendowy", "PL", entries=("Międzylesie",),
+        area=("wroclaw", "vratislav", "legnica", "jelenia gora", "walbrzych", "klodzko", "swidnica", "lubin",
+              "glogow", "boleslawiec", "zgorzelec", "kudowa zdroj", "polanica zdroj", "duszniki zdroj",
+              "szklarska poreba", "karpacz", "trzebnica", "olesnica", "milicz", "wolow", "sobotka",
+              "zabkowice slaskie", "dzierzoniow", "bielawa", "strzelin", "ziebice", "kamieniec zabkowicki",
+              "bystrzyca klodzka", "miedzylesie", "lubawka", "kamienna gora", "chojnow", "wegliniec",
+              "luban slaski", "jaworzyna slaska", "piechowice", "swieradow zdroj", "sroda slaska"),
+        categories=(), carriers=("reg", "polregio", "przewozy regionalne", "kd", "koleje dolnoslaskie"),
+        not_categories=("IR", "SR"),
+        first=Decimal(59), extra=Decimal(59), min_people=1, max_people=9, currency="PLN", span=(18, 6),
+        label="Dolní Slezsko", except_="Neplatí v IC/TLK/EIC/EIP, KD Premium ani zvláštních vlacích",
+        url="https://polregio.pl/pl/oferty-i-promocje/oferty-regionalne/dolnoslaski-bilet-weekendowy/",
+        validity="za osobu, od 18:00 před víkendem nebo svátkem do 6:00 prvního pracovního dne; vlaky "
+                 "REGIO a Koleje Dolnośląskie"),
+    RegionalPass(
+        "Magyarország24", "HU", entries=(), area=(), categories=(),
+        carriers=("mav", "gysev", "volanbusz", "volan"),
+        not_categories=("IC", "EC", "EX", "EXP", "RJ", "RJX", "EN", "NJ", "ICE", "SC"),
+        first=Decimal(4999), extra=Decimal(4999), min_people=1, max_people=9, currency="HUF",
+        weekday_from=None, hours=24, local=True, label="celé Maďarsko",
+        except_="V IC/EC a dalších příplatkových vlacích jen s příplatkem nebo místenkou, neplatí v MHD "
+                "Budapešti",
+        url="https://jegy.mav.hu/",
+        validity="za osobu, 24 hodin od začátku platnosti; vlaky MÁV a GYSEV a meziměstské autobusy "
+                 "Volánbusz ve 2. třídě"),
+    # ---- předplatné: kdo ho má, jede zdarma ------------------------------------------
+    RegionalPass(
+        "KlimaTicket Ö", "AT", entries=(*_ENTRIES_NO[:1], "Summerau", *_ENTRIES_NO[1:]), area=(),
+        categories=(), not_categories=("CAT",), first=Decimal(0), extra=Decimal(0), min_people=1,
+        max_people=9, weekday_from=None, local=True, card="at_klimaticket", label="celé Rakousko",
+        except_="Neplatí v City Airport Train (CAT) a turistických drahách",
+        url="https://www.klimaticket.at/",
+        validity="vaše předplatné – všechny vlaky včetně railjetu a WESTbahn, autobusy a MHD v Rakousku"),
+    RegionalPass(
+        "In Karta IN 100", "CZ", entries=(), area=(), categories=(), carriers=_CD, first=Decimal(0),
+        extra=Decimal(0), min_people=1, max_people=9, weekday_from=None, card="cz_in_100",
+        currency="CZK", label="celá ČR", except_="Neplatí u RegioJetu, Leo Expressu a Arrivy",
+        url="https://www.cd.cz/jizdne/in-karta/default.htm",
+        validity="vaše předplatné – všechny vlaky ČD ve 2. třídě, do povinně místenkových (SC) místenka"),
 ]
