@@ -40,7 +40,7 @@ import logging
 import math
 from typing import Any
 
-from .. import city, geo, stations, ticketplan, transitous
+from .. import buy_at, city, geo, stations, ticketplan, transitous
 from ..errors import StationNotFoundError
 from ..models import DEFAULT_TZ, FareStatus, Journey, Leg, Mode, SearchQuery, Stop
 from ..normalize import normalize, same_place
@@ -356,6 +356,9 @@ class PlannerProvider(HttpProvider):
         journey.raw = {"plans": [plan]}
         journey.notes.append("Trasa z plánovače Transitous – jízdenky na jednotlivé kusy dohledá hack "
                              "„Spoje z IDOS / plánovače: úseky ocení dopravci“.")
+        where = buy_at.note(legs)
+        if where:
+            journey.notes.append(where)
         return journey
 
 
@@ -401,19 +404,26 @@ def _rejoined_lengths(legs: list[Leg], lengths: list[float], joined: list[Leg]) 
     return out
 
 
+def _stop(raw: dict[str, Any]) -> str:
+    """Jméno zastávky; zahraniční bez města („Burgh Quay“) ho dostane podle polohy."""
+    name = transitous.stop_name(raw)
+    if not name or name in ("START", "END") or str(raw.get("stopId") or "").startswith("cz-"):
+        return name
+    return stations.with_town(name, raw.get("lat"), raw.get("lon"))
+
+
 def parse_leg(raw: dict[str, Any]) -> Leg | None:
     dep, arr = transitous._time(raw.get("startTime")), transitous._time(raw.get("endTime"))
     if dep is None or arr is None:
         return None
     mode = leg_mode(raw)
-    origin = transitous.stop_name(raw.get("from") or {})
-    destination = transitous.stop_name(raw.get("to") or {})
+    origin, destination = _stop(raw.get("from") or {}), _stop(raw.get("to") or {})
     if mode is Mode.WALK:
         return Leg(origin=origin, destination=destination, departure=dep, arrival=arr, mode=Mode.WALK,
                    line="přesun")
     stops = [Stop(origin, departure=dep)]
     for s in raw.get("intermediateStops") or []:
-        stops.append(Stop(transitous.stop_name(s),
+        stops.append(Stop(_stop(s),
                           arrival=transitous._time(s.get("arrival") or s.get("scheduledArrival")),
                           departure=transitous._time(s.get("departure") or s.get("scheduledDeparture"))))
     stops.append(Stop(destination, arrival=arr))

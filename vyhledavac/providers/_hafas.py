@@ -36,6 +36,14 @@ _CATEGORY_MODES = {
 }
 
 
+#: Kódy „spojení neexistuje“ – není to výpadek.
+NO_CONNECTION = {"H890"}
+
+
+class NoConnectionError(ProviderError):
+    """Mezi místy v hledaném čase nic nejede."""
+
+
 @dataclass
 class HafasProfile:
     """Konfigurace jednoho HAFAS endpointu."""
@@ -99,6 +107,8 @@ class HafasClient:
         first = services[0]
         err = first.get("err")
         if err not in (None, "OK"):
+            if err in NO_CONNECTION:
+                raise NoConnectionError(self.provider, f"HAFAS: žádné spojení ({first.get('errTxt', '')})")
             # H9380/H9360 = nesmyslné zadání, ne výpadek – opakovat nemá smysl.
             raise ProviderError(
                 self.provider, f"HAFAS {method} chyba {err}: {first.get('errTxt', '')}"

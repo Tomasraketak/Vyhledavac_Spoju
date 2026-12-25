@@ -20,7 +20,7 @@ from .registry import FILTERS, HACKS, PROVIDERS, load_plugins
 
 DEFAULT_PROVIDERS = ["RegioJet", "FlixBus", "ÖBB", "Bileto", "Arriva", "PKP", "MÁV", "DB", "NS", "Trenitalia",
                      "OUIGO", "SNCF", "Vy", "DSB", "SJ", "BDŽ", "CP", "Srbijavoz", "SBB", "Renfe", "Eurostar", "EuropeanSleeper", "CFR", "SŽ", "HŽPP", "LeoExpress", "IDS", "Plánovač", "MHD", "TCDD",
-                     "ČD", "WESTbahn", "LuxExpress"]
+                     "ČD", "WESTbahn", "LuxExpress", "IrishRail", "Citylink", "ScottishCitylink"]
 
 
 def build_parser() -> argparse.ArgumentParser:

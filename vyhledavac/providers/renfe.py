@@ -262,7 +262,18 @@ def pick_station(place: str, stations: list[dict[str, str]]) -> dict[str, str] |
         return min(starting, key=lambda s: (not normalize(s["name"]).endswith(" todas"),
                                             s.get("priority", 9999)))
     idx = best_match(wanted, [s["name"] for s in stations], threshold=0.45)
-    return stations[idx] if idx is not None else None
+    if idx is not None:
+        # „San Andrés de la Barca“ není Vilanova de la Barca – rozhoduje slovo před „de“
+        head = re.match(r"(.+?) (?:de|del) ", wanted)
+        if head is None or max(head[1].split(), key=len) in names[idx].split():
+            return stations[idx]
+    # „Mieres del Camino“ → jediná stanice, která slovem Mieres začíná (Mieres-Puente)
+    town = re.match(r"(\w{4,}) (?:de|del) ", wanted)
+    if town and town[1] not in ("santa", "villa", "puerto", "puebla"):
+        same = [s for s, n in zip(stations, names) if n.split()[0] == town[1]]
+        if len(same) == 1:
+            return same[0]
+    return None
 
 
 def count_passengers(query: SearchQuery) -> tuple[int, int, int]:

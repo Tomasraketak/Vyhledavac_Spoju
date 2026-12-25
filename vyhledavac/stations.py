@@ -441,6 +441,52 @@ def bigger_nearby(town: Place, km: float = 80.0, population: int = 100_000) -> P
     return min(near, key=lambda item: item[0])[1] if near else None
 
 
+#: Do této vzdálenosti od středu patří zastávka k městu.
+TOWN_KM = 12.0
+#: Dál od středu Česka už žádná česká zastávka není.
+CZ_REACH_KM = 300.0
+
+
+def with_town(name: str, lat: float | None, lon: float | None) -> str:
+    """Jméno zahraniční zastávky z plánovače doplněné o město podle polohy.
+
+    „Burgh Quay“ prodejce nezná a „Bus Station“ v Inverness vypadala jako česká
+    obec Buš. Jméno, které samo ukazuje na správné místo, zůstává."""
+    from . import geo
+
+    if lat is None or lon is None:
+        return name
+    found = place(name)
+    if found is not None:
+        if found.lat is None:              # česká místa souřadnice nemají – u hranic jim věříme
+            if found.country or geo.km(geo.CZ_CENTER, (lat, lon)) < CZ_REACH_KM:
+                return name
+        elif not far_from(name, lat, lon):
+            return name
+    town = _town_at(round(lat, 3), round(lon, 3))
+    if town is None:
+        return name
+    city = town.local or town.name
+    return name if normalize(name).startswith(normalize(city)) else f"{city}, {name}"
+
+
+@lru_cache(maxsize=8192)
+def _town_at(lat: float, lon: float) -> Place | None:
+    """Město, ke kterému bod patří: velké město vyhrává nad bližším předměstím."""
+    from .geo import km as distance
+
+    db = database()
+    best, best_pull = None, 0.0
+    for p in db.places if db is not None else ():
+        if p.lat is None or p.lon is None or abs(p.lat - lat) > TOWN_KM / 111:
+            continue
+        away = distance((lat, lon), (p.lat, p.lon))
+        pull = p.score / (away + 2)
+        if away <= TOWN_KM and pull > best_pull:
+            best, best_pull = p, pull
+    return best if best is not None and best.code not in ("", "CZ") else None
+
+
 def far_from(name: str, lat: float | None, lon: float | None, km: float = NEAR_KM) -> bool:
     """Leží stanice dopravce (souřadnice) prokazatelně jinde než zadané město?
     „Brašov“ → „Braunau/Inn“ je 1000 km vedle. Neznámé souřadnice = nevíme (False)."""

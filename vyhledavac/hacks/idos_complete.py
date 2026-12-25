@@ -44,7 +44,7 @@ import time
 from decimal import Decimal
 from typing import Sequence
 
-from .. import geo, ticketplan, transfer
+from .. import buy_at, geo, ticketplan, transfer
 from ..models import Fare, FareStatus, Journey, Leg, Mode, SearchQuery, Stop
 from ..normalize import matches_station, normalize, same_place
 from ..registry import HACKS, PROVIDERS
@@ -437,6 +437,9 @@ class IdosCompleteHack(TravelHack):
             merged.notes.append("Chybí cena úseků: " + ", ".join(
                 f"{p.origin} → {p.destination} ({p.legs[0].line}, {p.legs[0].carrier or 'dopravce neznámý'})"
                 for p in missing) + " – jízdenku kupte u dopravce.")
+            where = buy_at.note(leg for p in missing for leg in p.legs)
+            if where:
+                merged.notes.append(where)
         return merged
 
     def _browser_wait(self, names: Sequence[str]) -> float | None:
@@ -1391,6 +1394,9 @@ def _query_name(name: str, abroad: bool) -> str:
     if place is None:
         return name.split(",")[0].strip()
     if place.country:
+        if place.code in ("IE", "GB") and "airport" in normalize(name).split():
+            # Citylink z letiště v Dublinu nejezdí přes centrum
+            return f"{place.local or place.name} Airport"
         return place.name
     if place.kind == "b" or "," in name:
         return place.obec or name.split(",")[0].strip()
@@ -1398,7 +1404,7 @@ def _query_name(name: str, abroad: bool) -> str:
 
 
 #: Prodávají jen vlastní autobusy – na vlak se jich ptát nemá smysl.
-BUS_SELLERS = {"FlixBus"}
+BUS_SELLERS = {"FlixBus", "Citylink", "ScottishCitylink"}
 
 SYSTEMS_IDS = {"PID", "IDESKA", "IDS JMK", "IDOL", "IREDO", "DÚK", "IDPK", "VDV", "IDZK", "IDSOK", "ODIS"}
 

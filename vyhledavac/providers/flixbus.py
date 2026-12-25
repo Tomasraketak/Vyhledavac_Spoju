@@ -64,7 +64,7 @@ class FlixBusProvider(HttpProvider):
     provides_prices = True
     provides_stops = False
     countries = ("CZ", "SK", "AT", "DE", "PL", "HU", "FR", "IT", "NL", "BE", "ES", "PT", "LU", "CH", "DK", "SE", "NO",
-                 "RO", "BG", "HR", "SI", "RS", "LT", "LV", "EE", "GB", "UA", "BA", "ME", "MK", "AL")
+                 "RO", "BG", "HR", "SI", "RS", "LT", "LV", "EE", "FI", "GB", "IE", "UA", "BA", "ME", "MK", "AL")
     region = "central"          # zahraniční města chce místně („Salzburg“, ne „Salcburk“)
     referer = "https://www.flixbus.cz/"
     min_interval = 0.4
