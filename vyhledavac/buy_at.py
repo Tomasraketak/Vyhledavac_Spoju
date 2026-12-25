@@ -14,7 +14,7 @@ from .models import Leg, Mode
 
 _BRITISH = (
     "avanti|lner|london north eastern|great western|gwr|crosscountry|cross country|scotrail|northern|"
-    "transpennine|tpexpress|east midlands|greater anglia|southeastern|southern|south western|thameslink|"
+    "transpennine|tpexpress|tpe|east midlands|emr|swr|greater anglia|southeastern|southern|south western|thameslink|"
     "great northern|gatwick express|heathrow express|stansted express|c2c|chiltern|"
     "west midlands trains|west midlands railway|london northwestern|merseyrail|transport for wales|trafnidiaeth|"
     "tfw|hull trains|grand central|lumo|caledonian sleeper|island line|elizabeth line|london overground")

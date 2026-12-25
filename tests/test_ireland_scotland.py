@@ -158,7 +158,7 @@ def test_where_to_buy():
     def leg(carrier, mode=Mode.TRAIN):
         return Leg("A", "B", when, when, mode, carrier, "x")
 
-    assert buy_at.shops([leg("Avanti West Coast"), leg("ScotRail"), leg("VR")]) == {
+    assert buy_at.shops([leg("Avanti West Coast"), leg("EMR"), leg("VR")]) == {
         "britských vlaků": "nationalrail.co.uk", "vlaků VR": "vr.fi"}
     assert "alsa.com" in buy_at.note([leg("ALSA", Mode.BUS)])
     assert buy_at.note([leg("Northern Bus Co", Mode.BUS), leg("Vy"), leg("VRR"), leg("Citylink", Mode.BUS)]) is None
