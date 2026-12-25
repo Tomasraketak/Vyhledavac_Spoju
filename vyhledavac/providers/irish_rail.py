@@ -27,6 +27,7 @@ from zoneinfo import ZoneInfo
 from .. import geo, stations
 from ..errors import StationNotFoundError
 from ..models import DEFAULT_TZ, FareStatus, Journey, Passenger, SearchQuery
+from ..normalize import normalize
 from ..registry import PROVIDERS
 from ._hafas import HafasClient, HafasProfile, NoConnectionError, parse_connections
 from .base import HttpProvider
@@ -34,6 +35,11 @@ from .base import HttpProvider
 WEB = "https://journeyplanner.irishrail.ie/"
 PER_PAGE = 6
 MAX_PAGES = 3
+#: Nejvýš tak daleko od města je jeho nádraží: Naas má Sallins (4 km), ale
+#: „Navan“ našeptávač doplní na dublinské Navan Road Parkway (40 km).
+STATION_KM = 15.0
+#: Města, která naše data vedou irsky.
+ENGLISH = {"droichead nua": "Newbridge"}
 TARIFFS = {"NF", "MF", "FF"}
 #: Do Severního Irska jede jen Enterprise – jinam po Británii se neptáme.
 NORTHERN_IRELAND = (53.9, 55.4, -8.3, -5.3)
@@ -76,8 +82,8 @@ class IrishRailProvider(HttpProvider):
             if not on_network(place):
                 raise StationNotFoundError(self.name, f"do místa {place!r} irské vlaky nejezdí")
         hafas = HafasClient(self.name, PROFILE, self.client, self.cache)
-        origin = await hafas.find_location(query.origin)
-        destination = await hafas.find_location(query.destination)
+        origin, destination = [await hafas.find_location(ENGLISH.get(normalize(place), place), STATION_KM, place)
+                               for place in (query.origin, query.destination)]
         request: dict[str, Any] = {
             "depLocL": [{"type": "S", "lid": origin["lid"]}], "arrLocL": [{"type": "S", "lid": destination["lid"]}],
             "outFrwd": True, "numF": PER_PAGE, "getPasslist": True,

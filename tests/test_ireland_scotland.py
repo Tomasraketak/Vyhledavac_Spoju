@@ -17,7 +17,11 @@ from vyhledavac.models import DEFAULT_TZ, FareStatus, Journey, Leg, Mode, Passen
 from vyhledavac.providers import citylink, irish_rail
 from vyhledavac.providers._hafas import NoConnectionError
 
+from vyhledavac.registry import load_plugins
+
 from replay import install
+
+load_plugins()
 
 DATA = Path(__file__).parent / "data"
 
@@ -66,7 +70,7 @@ def test_irish_rail_travellers_and_area():
 
 
 def test_irish_rail_without_connection_is_not_an_error(monkeypatch):
-    async def location(self, name):
+    async def location(self, name, near_km=None, town=None):
         return {"lid": name}
 
     async def nothing(self, method, request):
@@ -181,3 +185,33 @@ def test_flixbus_prices_finnish_buses():
     when = dt.datetime(2027, 1, 19, 9, tzinfo=DEFAULT_TZ)
     leg = Leg("Rauma", "Vaasa", when, when + dt.timedelta(hours=3), Mode.BUS, "FlixBus Finland Oy", "Bus 3001")
     assert "FlixBus" in sellers_for("Rauma", "Vaasa", [leg])[0]
+
+
+def test_flixbus_keeps_asked_time(monkeypatch, journey_factory):
+    from vyhledavac.providers.flixbus import FlixBusProvider
+
+    def at(hour):
+        return dt.datetime(2027, 1, 19, hour, tzinfo=DEFAULT_TZ)
+
+    async def city(self, place, hint=None):
+        return place, place
+
+    async def call(self, *args):
+        return {"trips": [{"results": {"a": at(5), "b": at(9), "c": at(21)}}]}
+
+    monkeypatch.setattr(FlixBusProvider, "resolve_city", city)
+    monkeypatch.setattr(FlixBusProvider, "_call", call)
+    monkeypatch.setattr(FlixBusProvider, "_to_journey", lambda self, raw, *a: journey_factory(
+        dep=raw, arr=raw + dt.timedelta(hours=2), price=100))
+    found = asyncio.run(FlixBusProvider(cache=MemoryCache()).search(query("Glasgow", "Inverness", hour=8)))
+    assert [j.departure.hour for j in found] == [9]         # okno je 12 hodin od zadaného času
+
+
+def test_irish_rail_station_must_be_in_the_town(monkeypatch):
+    async def call(self, method, request):
+        return {"match": {"locL": [{"name": "Navan Road Parkway", "lid": "x",
+                                    "crd": {"x": -6345917, "y": 53377704}}]}}
+
+    monkeypatch.setattr(irish_rail.HafasClient, "call", call)
+    with pytest.raises(StationNotFoundError):
+        asyncio.run(irish_rail.IrishRailProvider(cache=MemoryCache()).search(query("Navan", "Dublin")))
