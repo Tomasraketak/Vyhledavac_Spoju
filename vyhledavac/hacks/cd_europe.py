@@ -285,7 +285,7 @@ class RegionalPassHack(TravelHack):
 
     def _priced(self, query: SearchQuery, pass_: geo.RegionalPass):
         """(cena v měně jízdenky, v Kč) pro skupinu; ``None`` = jízdenka pro ni není."""
-        price = pass_.price(query.passengers)
+        price = None if pass_.round_trip else pass_.price(query.passengers)
         if price is None:
             return None
         pass_czk = get_converter().to_czk(price, pass_.currency)
@@ -388,7 +388,7 @@ def _paying(pass_: geo.RegionalPass, price) -> str:
         return f"{pass_.paying} bez další jízdenky"
     if pass_.currency == "CZK":
         return f"{pass_.name} za {price[0]:.0f} Kč"
-    unit = {"EUR": "€", "PLN": "zł", "HUF": "Ft"}.get(pass_.currency, pass_.currency)
+    unit = {"EUR": "€", "PLN": "zł", "HUF": "Ft", "CHF": "CHF"}.get(pass_.currency, pass_.currency)
     return f"{pass_.name} za {price[0]:.2f} {unit} (≈ {price[1]:.0f} Kč)".replace(f".00 {unit}", f" {unit}")
 
 

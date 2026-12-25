@@ -61,6 +61,8 @@ def _network_ticket(query: SearchQuery, rides: Sequence[Leg], minutes: float) ->
     start, best = rides[0].departure, None
     end = start + dt.timedelta(minutes=minutes)
     for pass_ in geo.PASSES:
+        if pass_.single:
+            continue
         price = pass_.price(query.passengers)
         if price is None or not (pass_.valid_at(start) and pass_.valid_until(start, end)
                                  and pass_.covers_legs(rides)):
