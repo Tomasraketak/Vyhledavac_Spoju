@@ -70,3 +70,11 @@ def _fresh_cool_down():
     SHARED.clear()
     yield
     COOL_DOWN.clear()
+
+
+@pytest.fixture(autouse=True)
+def fixed_rates(monkeypatch):
+    """Kurzy z jednoho testu (živé nebo z cache) nesmí změnit ceny v dalším."""
+    from vyhledavac import money
+
+    monkeypatch.setattr(money, "_default", None)

@@ -19,19 +19,30 @@ Městská doprava na začátku a na konci cesty (tramvaj na nádraží) se z tra
 vypustí – spoj začíná a končí na nádraží. MHD uprostřed (metro mezi nádražími)
 zůstane jako úsek „MHD“ bez ceny (jízdenku koupíte na místě).
 
+Když Transitous trasu nenajde, zkouší se postupně:
+
+1. od zastávek místo středu města,
+2. s chůzí až hodinu k první a od poslední zastávky (výchozích 15 minut ze
+   středu menšího města často nestačí na nádraží),
+3. z nejbližšího / do nejbližšího většího města (Pérama → Pireus) – výsledek
+   nese poznámku, že kus cesty zbývá,
+4. po dvou částech přes velké evropské uzly – cestu napříč Evropou (Bulle →
+   Pireus) plánovač celou nevrátí, i když zná obě poloviny přes Frankfurt.
+
 Ocení se první 3 spoje (jako u ostatních dopravců spoj po spoji).
 """
 
 from __future__ import annotations
 
+import asyncio
 import datetime as dt
 import logging
 import math
 from typing import Any
 
-from .. import city, geo, stations, ticketplan, transitous
+from .. import buy_at, city, geo, stations, ticketplan, transitous
 from ..errors import StationNotFoundError
-from ..models import FareStatus, Journey, Leg, Mode, SearchQuery, Stop
+from ..models import DEFAULT_TZ, FareStatus, Journey, Leg, Mode, SearchQuery, Stop
 from ..normalize import normalize, same_place
 from ..registry import PROVIDERS
 from ..trace import trace
@@ -45,6 +56,25 @@ HOME_STOP_KM = 10.0
 #: Úsek MHD: tramvaj/metro, nebo autobus kratší než tolik km.
 LOCAL_KM = 20.0
 MAX_RIDES = 9
+#: … a když žádný spoj s tolika jízdami není (Irsko → Bosna), až tolik.
+MAX_RIDES_LONG = 18
+#: Nejdelší chůze k první a od poslední zastávky ve druhém pokusu (s).
+FAR_WALK = {"maxPreTransitTime": 3600, "maxPostTransitTime": 3600}
+#: Uzly, přes které se skládá cesta, kterou plánovač celou nenajde.
+HUBS = {"Frankfurt nad Mohanem": (50.107, 8.663), "Vídeň": (48.185, 16.378), "Paříž": (48.877, 2.359),
+        "Berlín": (52.525, 13.369), "Mnichov": (48.140, 11.558), "Milán": (45.485, 9.204),
+        "Budapešť": (47.500, 19.084), "Záhřeb": (45.805, 15.979), "Bělehrad": (44.796, 20.438),
+        "Sofie": (42.712, 23.321), "Bukurešť": (44.446, 26.074), "Istanbul": (41.040, 28.895),
+        "Varšava": (52.229, 21.003), "Vilnius": (54.670, 25.285), "Kodaň": (55.673, 12.565),
+        "Stockholm": (59.330, 18.058), "Brusel": (50.836, 4.336), "Londýn": (51.531, -0.126),
+        "Lyon": (45.761, 4.860), "Barcelona": (41.379, 2.140), "Madrid": (40.407, -3.689)}
+#: Kolik uzlů se nejvýš zkusí (každý = dva dotazy), jen s rozumnou zajížďkou
+#: a ne na samém začátku nebo konci cesty.
+MAX_HUBS = 3
+HUB_DETOUR = 1.5
+HUB_MIN_KM = 150.0
+#: Rezerva na přestup mezi oběma částmi cesty.
+HUB_CHANGE = dt.timedelta(minutes=60)
 MODES = {"BUS": Mode.BUS, "COACH": Mode.BUS, "TRAM": Mode.TRAM, "SUBWAY": Mode.METRO, "METRO": Mode.METRO,
          "FERRY": Mode.FERRY, "WALK": Mode.WALK, "RAIL": Mode.TRAIN, "HIGHSPEED_RAIL": Mode.TRAIN,
          "LONG_DISTANCE": Mode.TRAIN, "NIGHT_RAIL": Mode.TRAIN, "REGIONAL_FAST_RAIL": Mode.TRAIN,
@@ -109,6 +139,8 @@ class PlannerProvider(HttpProvider):
     international_only = True
     hack_legs = False
     min_interval = 0.6
+    max_duration = dt.timedelta(days=6)
+    exact_places = True             # hledá podle souřadnic („Bus Station“ v Lichfieldu není obec Buš)
 
     async def places(self, name: str) -> list[str]:
         """Kde v Transitous začít/skončit: u zahraničního města souřadnice středu
@@ -147,41 +179,130 @@ class PlannerProvider(HttpProvider):
     async def search(self, query: SearchQuery) -> list[Journey]:
         if not geo.leaves_czechia(query.origin, query.destination):
             raise StationNotFoundError(self.name, "cesty po Česku plánuje IDOS")
-        import asyncio
-
         origins, destinations = await asyncio.gather(
             self.places(query.origin), self.places(query.destination)
         )
         tries = [(origins[0], destinations[0])]
         if (origins[-1], destinations[-1]) != tries[0]:
             tries.append((origins[-1], destinations[-1]))
-        data: dict[str, Any] = {}
-        for origin, destination in tries:
-            params = {"fromPlace": origin, "toPlace": destination,
-                      "numItineraries": 10 if query.connections_only else 6,
-                      "time": query.departure.astimezone(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}
-            # čistě vlakové spojení, jinak vše pozemní – bez letadel
-            params["transitModes"] = "RAIL" if query.trains_only else transitous.GROUND_MODES
-            data = await self.client.get_json(f"{transitous.API}/v5/plan", params=params,
-                                              headers={"User-Agent": transitous.USER_AGENT}) or {}
-            if data.get("itineraries"):
+        itineraries: list[dict[str, Any]] = []
+        for far in (False, True):
+            for origin, destination in tries:
+                itineraries = await self.plan(query, origin, destination, query.departure, far=far)
+                if itineraries:
+                    break
+                trace(f"plánovač: z {origin} do {destination} nic" + (" ani s delší chůzí" if far else ""))
+            if itineraries:
                 break
-            trace(f"plánovač: z {origin} do {destination} nic – zkouším zastávky")
-        journeys = []
-        for it in data.get("itineraries") or []:
-            if any(transitous.is_air(leg) for leg in it.get("legs") or []):
-                continue                          # letadlo nehledáme
-            journey = self.to_journey(it, query)
+        if not itineraries:
+            itineraries = await self.nearby(query, origins[0], destinations[0])
+        journeys = self.to_journeys(itineraries, query, MAX_RIDES) or \
+            self.to_journeys(itineraries, query, MAX_RIDES_LONG)
+        until = scope_end(query, [j.departure for j in journeys])
+        journeys.sort(key=lambda j: (j.departure, j.arrival))
+        inside = [j for j in journeys if j.departure <= until]
+        if journeys and not inside:
+            first = journeys[0].departure.astimezone(DEFAULT_TZ)
+            self.note(f"v hledaném čase nic nejede, nejbližší spoj odjíždí {first:%d.%m. v %H:%M}")
+            inside = [j for j in journeys if j.departure <= until + query.window]
+        journeys = inside
+        return journeys if query.connections_only else journeys[:PRICE_SCOPE_COUNT]
+
+    async def plan(self, query: SearchQuery, origin: str, destination: str, when: dt.datetime,
+                   *, far: bool = False) -> list[dict[str, Any]]:
+        """Jeden dotaz na plánovač – trasy od ``when``, bez letadel."""
+        params: dict[str, Any] = {
+            "fromPlace": origin, "toPlace": destination, "numItineraries": 10 if query.connections_only else 6,
+            "time": when.astimezone(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            # čistě vlakové spojení, jinak vše pozemní – bez letadel
+            "transitModes": "RAIL" if query.trains_only else transitous.GROUND_MODES}
+        if far:
+            params.update(FAR_WALK)
+        data = await self.client.get_json(f"{transitous.API}/v5/plan", params=params,
+                                          headers={"User-Agent": transitous.USER_AGENT}) or {}
+        return [it for it in data.get("itineraries") or []
+                if not any(transitous.is_air(leg) for leg in it.get("legs") or [])]
+
+    async def nearby(self, query: SearchQuery, origin: str, destination: str) -> list[dict[str, Any]]:
+        """Trasa z/do nejbližšího většího města, jinak složená přes velký uzel."""
+        starts: list[tuple[str, stations.Place | None]] = [(origin, None)]
+        ends: list[tuple[str, stations.Place | None]] = [(destination, None)]
+        for name, options in ((query.origin, starts), (query.destination, ends)):
+            here = stations.place(name)
+            big = stations.bigger_nearby(here) if here is not None else None
+            if big is not None:
+                options.append((f"{big.lat},{big.lon}", big))
+        pairs = [(a, b) for a in starts for b in ends][1:]           # bez náhrady už se zkoušelo
+        answers = await asyncio.gather(*(self.plan(query, a[0], b[0], query.departure, far=True) for a, b in pairs))
+        for (a, b), found in zip(pairs, answers):
+            if found:
+                self.replaced(query, a[1], b[1])
+                return found
+        return await self.via_hub(query, starts, ends)
+
+    def replaced(self, query: SearchQuery, start: stations.Place | None, end: stations.Place | None) -> None:
+        """Poznámka: spoj začíná nebo končí ve vedlejším městě."""
+        for name, big, what in ((query.origin, start, "z místa"), (query.destination, end, "do místa")):
+            here = stations.place(name)
+            if big is None or here is None:
+                continue
+            away = geo.km((here.lat, here.lon), (big.lat, big.lon))
+            self.note(f"Přímo {what} {name} plánovač spoj nezná – hledáno {'z' if what[0] == 'z' else 'do'} "
+                      f"města {big.name} ({away:.0f} km vzdušnou čarou), zbytek cesty je potřeba zajistit zvlášť.")
+
+    async def via_hub(self, query: SearchQuery, starts: list[tuple[str, stations.Place | None]],
+                      ends: list[tuple[str, stations.Place | None]]) -> list[dict[str, Any]]:
+        """Cesta složená ze dvou částí přes velký uzel; při neúspěchu vysvětlí proč."""
+        a, b = ((p.lat, p.lon) if p is not None and p.lat is not None and p.lon is not None
+                else geo.CZ_CENTER for p in (stations.place(query.origin), stations.place(query.destination)))
+        hubs = hubs_near(a, b)
+        if not hubs:
+            self.note("Plánovač Transitous mezi těmito místy žádnou pozemní cestu nezná.")
+            return []
+        leaves = False                       # vede z výchozího místa cesta aspoň do uzlu?
+
+        async def to_hub(hub: str) -> tuple[Any, list[dict[str, Any]]]:
+            for start in starts:
+                first = [it for it in await self.plan(query, start[0], "{},{}".format(*HUBS[hub]),
+                                                      query.departure, far=True)
+                         if transitous._time(it["startTime"]) <= query.window_end]
+                if first:
+                    return start, first
+            return None, []
+
+        for hub, (start, first) in zip(hubs, await asyncio.gather(*(to_hub(hub) for hub in hubs))):
+            point = "{},{}".format(*HUBS[hub])
+            if not first:
+                trace(f"plánovač: {query.origin} → {hub}: nic")
+                continue
+            leaves = True
+            ready = min(transitous._time(it["endTime"]) for it in first) + HUB_CHANGE
+            for end in ends:
+                second = await self.plan(query, point, end[0], ready, far=True)
+                joined = join_halves(first, second)
+                if joined:
+                    trace(f"plánovač: přes uzel {hub} složeno {len(joined)} tras")
+                    self.note(f"Plánovač cestu v celku nenašel, trasa je složená přes uzel {hub}.")
+                    self.replaced(query, start[1], end[1])
+                    return joined
+            trace(f"plánovač: {hub} → {query.destination}: nic")
+        what = f"spoj do místa {query.destination}" if leaves else f"odjezd z místa {query.origin}"
+        self.note(f"Plánovač Transitous nenašel žádný {what} – pro tu oblast nemá jízdní řády, "
+                  "nebo tam v hledaném čase pozemní doprava nejezdí.")
+        return []
+
+    def to_journeys(self, itineraries: list[dict[str, Any]], query: SearchQuery, max_rides: int) -> list[Journey]:
+        journeys: list[Journey] = []
+        for it in itineraries:
+            journey = self.to_journey(it, query, max_rides)
             if journey is None:
                 continue
             if any((journey.departure, journey.arrival) == (o.departure, o.arrival) for o in journeys):
                 continue
             journeys.append(journey)
-        until = scope_end(query, [j.departure for j in journeys])
-        journeys = sorted((j for j in journeys if j.departure <= until), key=lambda j: (j.departure, j.arrival))
-        return journeys if query.connections_only else journeys[:PRICE_SCOPE_COUNT]
+        return journeys
 
-    def to_journey(self, it: dict[str, Any], query: SearchQuery) -> Journey | None:
+    def to_journey(self, it: dict[str, Any], query: SearchQuery, max_rides: int = MAX_RIDES) -> Journey | None:
         legs: list[Leg] = []
         lengths: list[float] = []
         for raw in it.get("legs") or []:
@@ -218,7 +339,7 @@ class PlannerProvider(HttpProvider):
             lengths = _rejoined_lengths(legs, lengths, joined)
             legs = joined
         rides = [(leg, n) for leg, n in zip(legs, lengths) if leg.mode is not Mode.WALK]
-        if not rides or len(rides) > MAX_RIDES:
+        if not rides or len(rides) > max_rides:
             return None
         journey = Journey(provider=self.name, legs=legs, fare_status=FareStatus.UNKNOWN,
                           deep_link="https://transitous.org/")
@@ -235,7 +356,33 @@ class PlannerProvider(HttpProvider):
         journey.raw = {"plans": [plan]}
         journey.notes.append("Trasa z plánovače Transitous – jízdenky na jednotlivé kusy dohledá hack "
                              "„Spoje z IDOS / plánovače: úseky ocení dopravci“.")
+        where = buy_at.note(legs)
+        if where:
+            journey.notes.append(where)
         return journey
+
+
+def hubs_near(a: tuple[float, float], b: tuple[float, float]) -> list[str]:
+    """Uzly na cestě z ``a`` do ``b``, od nejmenší zajížďky."""
+    direct = geo.km(a, b)
+    ranked = []
+    for name, point in HUBS.items():
+        there, on = geo.km(a, point), geo.km(point, b)
+        if min(there, on) >= HUB_MIN_KM and there + on <= direct * HUB_DETOUR:
+            ranked.append((there + on, name))
+    return [name for _, name in sorted(ranked)[:MAX_HUBS]]
+
+
+def join_halves(first: list[dict[str, Any]], second: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Ke každé první části nejdřív přijíždějící druhá, která se po ní stihne."""
+    out = []
+    for a in first:
+        ready = transitous._time(a["endTime"]) + HUB_CHANGE
+        after = [b for b in second if transitous._time(b["startTime"]) >= ready]
+        if after:
+            b = min(after, key=lambda it: transitous._time(it["endTime"]))
+            out.append({"startTime": a["startTime"], "endTime": b["endTime"], "legs": [*a["legs"], *b["legs"]]})
+    return out
 
 
 def _rejoined_lengths(legs: list[Leg], lengths: list[float], joined: list[Leg]) -> list[float]:
@@ -257,19 +404,26 @@ def _rejoined_lengths(legs: list[Leg], lengths: list[float], joined: list[Leg]) 
     return out
 
 
+def _stop(raw: dict[str, Any]) -> str:
+    """Jméno zastávky; zahraniční bez města („Burgh Quay“) ho dostane podle polohy."""
+    name = transitous.stop_name(raw)
+    if not name or name in ("START", "END") or str(raw.get("stopId") or "").startswith("cz-"):
+        return name
+    return stations.with_town(name, raw.get("lat"), raw.get("lon"))
+
+
 def parse_leg(raw: dict[str, Any]) -> Leg | None:
     dep, arr = transitous._time(raw.get("startTime")), transitous._time(raw.get("endTime"))
     if dep is None or arr is None:
         return None
     mode = leg_mode(raw)
-    origin = transitous.stop_name(raw.get("from") or {})
-    destination = transitous.stop_name(raw.get("to") or {})
+    origin, destination = _stop(raw.get("from") or {}), _stop(raw.get("to") or {})
     if mode is Mode.WALK:
         return Leg(origin=origin, destination=destination, departure=dep, arrival=arr, mode=Mode.WALK,
                    line="přesun")
     stops = [Stop(origin, departure=dep)]
     for s in raw.get("intermediateStops") or []:
-        stops.append(Stop(transitous.stop_name(s),
+        stops.append(Stop(_stop(s),
                           arrival=transitous._time(s.get("arrival") or s.get("scheduledArrival")),
                           departure=transitous._time(s.get("departure") or s.get("scheduledDeparture"))))
     stops.append(Stop(destination, arrival=arr))

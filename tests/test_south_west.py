@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+from conftest import at, make_journey
 from replay import install
 from vyhledavac.cache import MemoryCache
 from vyhledavac.errors import StationNotFoundError
@@ -96,3 +97,23 @@ def test_sbb_group_price():
 def test_not_asked_for_czech_trip(cls):
     with pytest.raises(StationNotFoundError):
         asyncio.run(cls(cache=MemoryCache()).search(query("Praha", "Brno", 8)))
+
+
+def test_sbb_asks_prices_in_a_fresh_session_each_time(monkeypatch):
+    """Druhé hledání v téže relaci vrátí sbb.ch bez cen – každé má vlastní klient."""
+    provider = sbb.SbbProvider(cache=MemoryCache())
+    clients = []
+
+    async def session_prices(client, params):
+        clients.append(client)
+        return []
+
+    monkeypatch.setattr(provider, "_session_prices", session_prices)
+    journey = make_journey("SBB", at(8), at(9))
+
+    async def main():
+        for _ in range(2):
+            await provider._prices(query("Curych", "Bern", 8), [journey])
+
+    asyncio.run(main())
+    assert len(set(map(id, clients))) == 2 and provider.client not in clients

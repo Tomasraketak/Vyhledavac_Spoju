@@ -352,6 +352,9 @@ se ptá a na co si dát pozor): **[docs/DOPRAVCI.md](docs/DOPRAVCI.md)**.
 | **SNCF** | `providers/sncf.py` | JSON API prodejce Kombo | ✅⁷ skupina | ne | konec ve Francii | ověřeno živě |
 | **WESTbahn** | `providers/westbahn.py` | JSON API westbahn.at | ✅ skupina | ne | Rakousko a Mnichov | ověřeno živě |
 | **Lux Express** | `providers/lux_express.py` | GraphQL API luxexpress.eu | ✅ skupina | ne | z a do Pobaltí | ověřeno živě |
+| **Irish Rail** | `providers/irish_rail.py` | HAFAS irishrail.ie | ✅ skupina | ✅ | po Irsku a do Belfastu | ověřeno živě |
+| **Citylink** | `providers/citylink.py` | JSON API citylink.ie | ✅ skupina | ne | autobusy po Irsku | ověřeno živě |
+| **Scottish Citylink** | `providers/citylink.py` | JSON API citylink.co.uk | ✅ skupina | ne | autobusy po Skotsku a do Anglie | ověřeno živě |
 | Italo | – | – | – | – | – | nezapojeno: přihlášení chrání Akamai |
 
 ¹ E-shop ÖBB blokuje IP adresy serveroven, takže ceny ÖBB šlo při vývoji
@@ -372,7 +375,7 @@ prodejce Kombo. Cena je cena dopravce (u Komba navíc jeho poplatek).
 
 Ve výchozím nastavení běží všichni dopravci bez prohlížeče: RegioJet,
 FlixBus, ÖBB, Bileto, Arriva, PKP, MÁV, DB, NS, Trenitalia, OUIGO, SNCF, Renfe,
-Eurostar, European Sleeper, CFR, SŽ, HŽPP, Vy, DSB, SJ, BDŽ, CP, Srbijavoz, SBB, TCDD, WESTbahn, Lux Express, ČD, Leo Express a IDS. Zahraniční se ale ptají jen na cesty do své země, takže hledání po
+Eurostar, European Sleeper, CFR, SŽ, HŽPP, Vy, DSB, SJ, BDŽ, CP, Srbijavoz, SBB, TCDD, WESTbahn, Lux Express, Irish Rail, Citylink, Scottish Citylink, ČD, Leo Express a IDS. Zahraniční se ale ptají jen na cesty do své země, takže hledání po
 Česku nezdržují. Bileto a Arriva se naopak ptají jen na cesty po Česku. ZSSK a OneTicket (prohlížeč) zapnete v panelu
 *Dopravci* nebo přes `--providers`.
 

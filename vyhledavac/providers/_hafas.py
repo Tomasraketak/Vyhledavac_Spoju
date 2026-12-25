@@ -36,6 +36,14 @@ _CATEGORY_MODES = {
 }
 
 
+#: Kódy „spojení neexistuje“ – není to výpadek.
+NO_CONNECTION = {"H890"}
+
+
+class NoConnectionError(ProviderError):
+    """Mezi místy v hledaném čase nic nejede."""
+
+
 @dataclass
 class HafasProfile:
     """Konfigurace jednoho HAFAS endpointu."""
@@ -99,6 +107,8 @@ class HafasClient:
         first = services[0]
         err = first.get("err")
         if err not in (None, "OK"):
+            if err in NO_CONNECTION:
+                raise NoConnectionError(self.provider, f"HAFAS: žádné spojení ({first.get('errTxt', '')})")
             # H9380/H9360 = nesmyslné zadání, ne výpadek – opakovat nemá smysl.
             raise ProviderError(
                 self.provider, f"HAFAS {method} chyba {err}: {first.get('errTxt', '')}"
@@ -106,9 +116,12 @@ class HafasClient:
         return first.get("res") or {}
 
     # ---- vysoká úroveň -------------------------------------------------------
-    async def find_location(self, name: str) -> dict[str, Any]:
-        """Najde stanici podle názvu, výsledek se cachuje."""
-        key = f"hafas:loc:{name.lower()}"
+    async def find_location(self, name: str, near_km: float | None = None,
+                            town: str | None = None) -> dict[str, Any]:
+        """Najde stanici podle názvu, výsledek se cachuje. ``near_km`` = nejvýš tak
+        daleko od města smí být (jinak běžná hranice ``stations.NEAR_KM``); ``town`` = město, od kterého
+        se vzdálenost měří, když se jmenuje jinak než ``name``."""
+        key = f"hafas:loc:{name.lower()}" + (f":{near_km:.0f}" if near_km else "")
         if self.cache is not None:
             cached = self.cache.get(self.provider, key)
             if cached:
@@ -126,7 +139,8 @@ class HafasClient:
         from ..normalize import best_match
 
         # stanice stovky km od zadaného města nebereme („Brasov“ ≠ „Braunau/Inn …“)
-        locations = [loc for loc in locations if not stations.far_from(name, *_coords(loc))]
+        locations = [loc for loc in locations
+                     if not stations.far_from(town or name, *_coords(loc), near_km or stations.NEAR_KM)]
         if not locations:
             raise StationNotFoundError(self.provider, f"stanice {name!r} nenalezena (jen jinde se stejným začátkem)")
         names = [str(loc.get("name", "")) for loc in locations]

@@ -101,12 +101,16 @@ class CurlTransport:
     """Přímé dotazy s TLS otiskem skutečného Chromu (``curl_cffi``)."""
 
     IMPERSONATE = "chrome"
+    #: Rozestup mezi dotazy a čekání po HTTP 429 (shop hlídá četnost dotazů).
+    MIN_INTERVAL = 0.5
+    RATE_LIMIT_WAIT = 6.0
 
     def __init__(self, provider: str, *, timeout: float = 20.0, attempts: int = 2) -> None:
         self.provider = provider
         self.timeout = timeout
         self.attempts = attempts
         self._session = None
+        self._next_at = 0.0
 
     @staticmethod
     def available() -> bool:
@@ -129,10 +133,18 @@ class CurlTransport:
         for attempt in range(self.attempts):
             if attempt:
                 await asyncio.sleep(0.8)
+            now = time.monotonic()
+            start_at = max(now, self._next_at)
+            self._next_at = start_at + self.MIN_INTERVAL
+            await asyncio.sleep(start_at - now)
             try:
                 response = await session.request(method, url, referer=SHOP_PAGE, **kwargs)
             except Exception as exc:  # curl_cffi má vlastní hierarchii výjimek
                 last = TransientProviderError(self.provider, f"síť: {exc!r}"[:200])
+                continue
+            if response.status_code == 429 and attempt + 1 < self.attempts:
+                last = TransientProviderError(self.provider, "shop ÖBB omezuje počet dotazů (429)")
+                await asyncio.sleep(self.RATE_LIMIT_WAIT)
                 continue
             if response.status_code >= 500:
                 last = TransientProviderError(self.provider, f"shop ÖBB vrátil {response.status_code}")
@@ -373,6 +385,9 @@ class OebbShop:
         self._auth: dict[str, str] | None = None
         self._auth_at = 0.0
         self._auth_lock = asyncio.Lock()
+        # Souběžná hledání shop odmítá (chyba místo JSON, HTTP 403) nebo zamění
+        # jejich výsledky, ani víc relací nepomůže – proto jen jedno po druhém.
+        self._search_lock = asyncio.Lock()
 
     async def _headers(self) -> dict[str, str]:
         async with self._auth_lock:
@@ -452,6 +467,11 @@ class OebbShop:
                      *, pages: int = 2, regional: bool = False) -> list[ShopOffer]:
         """Spoje od ``when`` i s cenami. ``pages`` × cca 5 spojů; ``regional`` = jen
         regionální vlaky (filtr „Nur Nahverkehr“ shopu)."""
+        async with self._search_lock:
+            return await self._search(origin, destination, when, pages=pages, regional=regional)
+
+    async def _search(self, origin: str, destination: str, when: dt.datetime,
+                      *, pages: int, regional: bool) -> list[ShopOffer]:
         headers = await self._headers()
         start, end = await asyncio.gather(self.station(origin), self.station(destination))
         when_utc = when.astimezone(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")

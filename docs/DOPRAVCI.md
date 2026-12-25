@@ -33,7 +33,8 @@ rozhraní.
   [HŽPP](#hžpp--chorvatské-dráhy) · [Vy](#vy--norské-dráhy) · [DSB](#dsb--dánské-dráhy) ·
   [SJ](#sj--švédské-dráhy) · [BDŽ](#bdž--bulharské-dráhy) · [CP](#cp--portugalské-dráhy) ·
   [Srbijavoz](#srbijavoz--srbské-dráhy) · [SBB](#sbb--švýcarské-dráhy) ·
-  [WESTbahn](#westbahn) · [Lux Express](#lux-express)
+  [WESTbahn](#westbahn) · [Lux Express](#lux-express) ·
+  [Irish Rail](#irish-rail) · [Citylink](#citylink-irsko-a-skotsko)
 - [Nezapojení dopravci (Italo, Trainline, SNCF Connect)](#nezapojení-dopravci)
 - [Jak přidat dopravce](#jak-přidat-dopravce)
 
@@ -144,6 +145,9 @@ dopravce.
 | SNCF | `sncf.py` | JSON API prodejce Kombo | konec ve Francii | skupina, EUR | ověřeno živě |
 | WESTbahn | `westbahn.py` | JSON API | Rakousko a Mnichov | skupina, EUR | ověřeno živě |
 | Lux Express | `lux_express.py` | GraphQL API | z a do Pobaltí | skupina, EUR | ověřeno živě |
+| Irish Rail | `irish_rail.py` | HAFAS | po Irsku a do Severního Irska | skupina, EUR | ověřeno živě |
+| Citylink | `citylink.py` | JSON API | autobusy po Irsku | skupina, EUR | ověřeno živě |
+| Scottish Citylink | `citylink.py` | JSON API | autobusy po Skotsku a do Anglie | skupina, GBP | ověřeno živě |
 | Italo | – | – | – | – | nezapojeno (Akamai) |
 
 ---
@@ -1251,15 +1255,61 @@ Ptá se jen na cesty, které v Pobaltí začínají nebo končí.
 
 ---
 
+## Irish Rail
+
+**Soubor:** `providers/irish_rail.py` · **Typ:** HAFAS (`_hafas.py`) · **Klíč:** veřejné označení webové aplikace
+
+`irishrail.hafas.cloud/gate`, metody `LocMatch` a `TripSearch` s `trfReq`
+(cestující `E` dospělý, `K` dítě 5–15 let). Děti do 5 let jezdí zdarma
+a v dotazu nejsou. Studentská cena vyžaduje irskou kartu, proto se nenabízí.
+
+**Cena:** v centech za celou skupinu, 2. třída, podle tarifu (`NF` bez výměny,
+`MF`, `FF` plně flexibilní). První třída (`1C`) se vynechává. Tarify bez kódu
+`dtl` jsou nejnižší ceny okolních dnů, ne cena spoje – taky se vynechávají.
+
+**Kdy:** oba konce v Irsku nebo Severním Irsku (Enterprise do Belfastu).
+
+## Citylink (Irsko a Skotsko)
+
+**Soubor:** `providers/citylink.py` · **Typ:** JSON API · **Klíč:** ne
+
+Irský Citylink (`booking.citylink.ie`) a Scottish Citylink
+(`booking.citylink.co.uk`, i linky do Anglie) mají stejný rezervační systém.
+`GET /api/Search/stops/CITYLINK` vrátí zastávky (u některých je prohozená
+šířka a délka – opravuje se), `POST /api/Search/search` spoje do konce dne.
+
+**Cena:** za celou skupinu bez pojištění (`priceWithoutIns`); kategorie ADULT,
+CHILD 5–15 let, INFANT. Slevy na místní karty se nenabízejí.
+
+**Pozor:**
+- web odmítá klienta bez hlaviček prohlížeče (403), stačí běžný klient projektu;
+- `directOnlyFlag` musí být text `"N"`, na `false` server vrátí 400;
+- jízdenky na vzdálenější dny ještě nemusí být v prodeji (`searchError`).
+
+---
+
 ## Nezapojení dopravci
 
 ### Chráněné weby (prosinec 2026)
 
 Dotazy bez prohlížeče odmítají nebo chrání captchou: VR, LTG Link, Vivi,
 Snälltåget, iryo, Alsa, Ecolines, BlaBlaCar, SNCB, Ukrzaliznycja, Hellenic
-Train, National Express, Megabus, ScotRail, Go-Ahead, GetByBus. Ochrany se
+Train, National Express, ScotRail, Go-Ahead, GetByBus. Ochrany se
 neobcházejí, proto zapojení nejsou. Jejich spoje často ukáže Plánovač nebo
-Transitous bez ceny.
+Transitous bez ceny. U britských vlaků, VR, ALSA, National Express a Bus
+Éireann k nim program připíše, kde se jízdenka kupuje (`buy_at.py`).
+
+### Britské vlaky, VR, ALSA a Bus Éireann – co jsme zkusili
+
+- **Britské vlaky:** National Rail (Cloudflare), LNER (captcha PerimeterX),
+  GWR (AWS WAF) i Trainsplit (Turnstile) dotazy na ceny odmítají. BR Fares
+  sběr jízdného programem v podmínkách zakazuje. Cesta, která je v pořádku:
+  oficiální data jízdného na **Rail Data Marketplace** (raildata.org.uk).
+  Potřebují vlastní registraci a obsahují jen pevné ceny, ne slevněné Advance.
+- **VR:** seznam stanic je volný, hledání spojů s cenou vyžaduje token AWS WAF.
+- **ALSA:** celý web chrání Incapsula.
+- **Bus Éireann / Expressway:** ceny jsou jen v privátním API s klíčem jejich
+  webu, který nepoužíváme.
 
 ### SNCF Connect a Trainline
 

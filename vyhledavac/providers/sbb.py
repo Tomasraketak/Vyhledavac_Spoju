@@ -118,7 +118,13 @@ class SbbProvider(HttpProvider):
         params = {"von": journeys[0].legs[0].origin, "nach": journeys[0].legs[-1].destination,
                   "datum": local.strftime("%d.%m.%Y"),
                   "zeit": local.strftime("%H:%M"), "an": "false", "suche": "true"}
-        page = await self.client.get_text(TIMETABLE, params=params, referer=WEB)
+        # Každé hledání potřebuje vlastní relaci (cookies): druhé hledání v téže
+        # relaci už sbb.ch vrátí bez cen, a hacky se ptají na desítky úseků.
+        async with self.new_client() as client:
+            return await self._session_prices(client, params)
+
+    async def _session_prices(self, client, params: dict[str, str]) -> list[tuple[str, str, Decimal, bool]]:
+        page = await client.get_text(TIMETABLE, params=params, referer=WEB)
         fields, action, render = parse_form(page)
         if not action:
             return parse_prices(page)
@@ -126,13 +132,13 @@ class SbbProvider(HttpProvider):
         data.update({"javax.faces.partial.ajax": "true", "javax.faces.source": PRICE_SOURCE,
                      "javax.faces.partial.execute": PRICE_SOURCE, "javax.faces.partial.render": " ".join(render),
                      PRICE_SOURCE: PRICE_SOURCE, "shopForm": "shopForm"})
-        response = await self.client.request("POST", WEB.rstrip("/") + action, data=data, referer=TIMETABLE,
-                                             expect_json=False,
-                                             headers={"Faces-Request": "partial/ajax",
-                                                      "X-Requested-With": "XMLHttpRequest", "Origin": WEB.rstrip("/"),
-                                                      # bez hlaviček XHR vrátí stránku bez cen
-                                                      "Accept": "application/xml, text/xml, */*; q=0.01",
-                                                      "Sec-Fetch-Mode": "cors", "Sec-Fetch-Dest": "empty"})
+        response = await client.request("POST", WEB.rstrip("/") + action, data=data, referer=TIMETABLE,
+                                        expect_json=False,
+                                        headers={"Faces-Request": "partial/ajax",
+                                                 "X-Requested-With": "XMLHttpRequest", "Origin": WEB.rstrip("/"),
+                                                 # bez hlaviček XHR vrátí stránku bez cen
+                                                 "Accept": "application/xml, text/xml, */*; q=0.01",
+                                                 "Sec-Fetch-Mode": "cors", "Sec-Fetch-Dest": "empty"})
         return parse_prices(response.text)
 
     def apply_price(self, journey: Journey, prices: list[tuple[str, str, Decimal, bool]],
