@@ -83,7 +83,7 @@
       const col = legColor(l.mode);
       const label = l.line || modeTitle(l.mode);
       return `<button type="button" class="rm-leg-btn" data-rm-leg="${l.index}" title="Přiblížit: ${esc(l.from)} → ${esc(l.to)}">`
-        + `<span class="rm-swatch ${l.mode === 'walk' ? 'dashed' : (l.mode === 'bike' ? 'bike' : '')}" style="background:${col}"></span>`
+        + `<span class="rm-swatch ${l.mode === 'walk' ? 'dashed' : (l.mode === 'bike' ? 'bike' : '')}" style="--sw:${col}"></span>`
         + `<span>${esc(label)}</span></button>`;
     }).join('');
 
@@ -97,9 +97,9 @@
           </div>
         </div>
         <div class="rm-tools">
-          <button type="button" class="rm-tool-btn" data-rm-zoom="in" aria-label="Přiblížit" title="Přiblížit">+</button>
-          <button type="button" class="rm-tool-btn" data-rm-zoom="out" aria-label="Oddálit" title="Oddálit">−</button>
-          <button type="button" class="rm-tool-btn" data-rm-expand aria-label="Zvětšit mapu" title="Zvětšit / zmenšit výšku mapy">⤢</button>
+          <button type="button" class="rm-tool-btn" data-rm-zoom="in" aria-label="Přiblížit" title="Přiblížit"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></button>
+          <button type="button" class="rm-tool-btn" data-rm-zoom="out" aria-label="Oddálit" title="Oddálit"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path d="M5 12h14"/></svg></button>
+          <button type="button" class="rm-tool-btn" data-rm-expand aria-label="Zvětšit mapu" title="Zvětšit / zmenšit výšku mapy"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></svg></button>
         </div>
       </div>
       <div class="rm-stage" tabindex="0" aria-label="Interaktivní mapa trasy">
@@ -302,13 +302,17 @@
         if (!chosen) return '';
         const [bx, by] = chosen;
         obstacles.push({ x: bx, y: by, w: tw, h: th });
-        const bg = accent ? '#ec3013' : (isDark() ? 'rgba(23,22,21,0.92)' : 'rgba(255,255,255,0.95)');
-        const fg = accent ? '#ffffff' : (isDark() ? '#f3f2f2' : '#18181b');
-        const bd = accent ? '#ec3013' : (isDark() ? '#52525b' : '#c9d6cf');
-        return `<g class="rm-label" pointer-events="none">`
-          + `<rect x="${bx.toFixed(1)}" y="${by.toFixed(1)}" width="${tw.toFixed(1)}" height="${th}" rx="3" fill="${bg}" stroke="${bd}" stroke-width="1"/>`
-          + `<text x="${(bx + 8).toFixed(1)}" y="${(by + 14).toFixed(1)}" fill="${fg}" font-size="11" font-weight="700" font-family="system-ui, sans-serif">${esc(short)}</text></g>`;
+        const dark = isDark();
+        const bg = accent ? (dark ? '#b83227' : '#a8341d') : (dark ? 'rgba(28,42,36,0.95)' : 'rgba(255,255,255,0.96)');
+        const fg = accent ? '#ffffff' : (dark ? '#e8efea' : '#13241d');
+        const bd = accent ? (dark ? '#e06452' : '#8f2916') : (dark ? '#3f564b' : '#c9d6cf');
+        return `<g class="rm-label" filter="url(#${shadowId})" pointer-events="none">`
+          + `<rect x="${bx.toFixed(1)}" y="${by.toFixed(1)}" width="${tw.toFixed(1)}" height="${th}" rx="5" fill="${bg}" stroke="${bd}" stroke-width="1"/>`
+          + `<text x="${(bx + 8).toFixed(1)}" y="${(by + 14).toFixed(1)}" fill="${fg}" font-size="11" font-weight="700" font-family="'Sofia Sans', system-ui, sans-serif">${esc(short)}</text></g>`;
       }
+
+      const shadowId = `rm-sh-${state.z}`;
+      const defs = `<defs><filter id="${shadowId}" x="-20%" y="-20%" width="140%" height="150%"><feDropShadow dx="0" dy="1.5" stdDeviation="1.8" flood-color="#0b1d16" flood-opacity="${isDark() ? '0.45' : '0.22'}"/></filter></defs>`;
 
       // Nejdřív vykreslíme štítky (od nejdůležitějších bodů), pak značky A/B a přestupy navrch.
       const labelParts = [];
@@ -324,29 +328,29 @@
         const tip = `${mk.name}${mk.detail ? ' · ' + mk.detail : ''}`;
         if (mk.kind === 'start' || mk.kind === 'end') {
           const isStart = mk.kind === 'start';
-          const fill = isStart ? '#15803d' : '#ec3013';
+          const fill = isStart ? '#1f6b52' : '#b83227';
           const letter = isStart ? 'A' : 'B';
           pinParts.push(
-            `<g class="rm-marker" data-tip="${esc(tip)}">`
-            + `<circle cx="${sx.toFixed(1)}" cy="${sy.toFixed(1)}" r="10.5" fill="${fill}" stroke="#ffffff" stroke-width="2.5"/>`
-            + `<text x="${sx.toFixed(1)}" y="${(sy + 4).toFixed(1)}" text-anchor="middle" fill="#ffffff" font-size="11" font-weight="800" font-family="system-ui, sans-serif">${letter}</text></g>`
+            `<g class="rm-marker" filter="url(#${shadowId})" data-tip="${esc(tip)}">`
+            + `<circle cx="${sx.toFixed(1)}" cy="${sy.toFixed(1)}" r="11" fill="${fill}" stroke="#ffffff" stroke-width="2.5"/>`
+            + `<text x="${sx.toFixed(1)}" y="${(sy + 4).toFixed(1)}" text-anchor="middle" fill="#ffffff" font-size="11.5" font-weight="800" font-family="'Sofia Sans', system-ui, sans-serif">${letter}</text></g>`
           );
         } else if (mk.kind === 'transfer') {
           pinParts.push(
-            `<g class="rm-marker" data-tip="${esc(tip)}">`
-            + `<circle cx="${sx.toFixed(1)}" cy="${sy.toFixed(1)}" r="8.5" fill="#ffffff" stroke="#ec3013" stroke-width="3"/>`
-            + `<circle cx="${sx.toFixed(1)}" cy="${sy.toFixed(1)}" r="3" fill="#ec3013"/></g>`
+            `<g class="rm-marker" filter="url(#${shadowId})" data-tip="${esc(tip)}">`
+            + `<circle cx="${sx.toFixed(1)}" cy="${sy.toFixed(1)}" r="8.5" fill="#ffffff" stroke="#b83227" stroke-width="3"/>`
+            + `<circle cx="${sx.toFixed(1)}" cy="${sy.toFixed(1)}" r="3.2" fill="#b83227"/></g>`
           );
         } else {
           pinParts.push(
-            `<g class="rm-marker" data-tip="${esc(tip)}">`
-            + `<circle cx="${sx.toFixed(1)}" cy="${sy.toFixed(1)}" r="6.8" fill="#ffffff" stroke="#18181b" stroke-width="2.5"/>`
-            + `<circle cx="${sx.toFixed(1)}" cy="${sy.toFixed(1)}" r="2.2" fill="#18181b"/></g>`
+            `<g class="rm-marker" filter="url(#${shadowId})" data-tip="${esc(tip)}">`
+            + `<circle cx="${sx.toFixed(1)}" cy="${sy.toFixed(1)}" r="6.8" fill="#ffffff" stroke="#164637" stroke-width="2.5"/>`
+            + `<circle cx="${sx.toFixed(1)}" cy="${sy.toFixed(1)}" r="2.3" fill="#164637"/></g>`
           );
         }
       }
 
-      svgEl.innerHTML = parts.join('') + labelParts.join('') + pinParts.join('');
+      svgEl.innerHTML = defs + parts.join('') + labelParts.join('') + pinParts.join('');
     }
 
     function setActiveChip(key) {
