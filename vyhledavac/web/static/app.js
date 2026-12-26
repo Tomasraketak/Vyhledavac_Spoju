@@ -28,16 +28,20 @@
     set(k, v) { try { localStorage.setItem('vs.' + k, JSON.stringify(v)); } catch (e) { /* bez úložiště to jde taky */ } },
   };
 
-  // Druhy dopravy: vlak / autobus / MHD. Pěšky se nepočítá jako prostředek.
+  // Druhy dopravy: vlak / autobus / MHD. Pěšky a kolo se nepočítají jako přestup.
   const MODE = {
     train: { icon: 'train-front', group: 'train', name: 'Vlak' },
     bus: { icon: 'bus', group: 'bus', name: 'Autobus' },
     metro: { icon: 'train-front-tunnel', group: 'city', name: 'Metro' },
     tram: { icon: 'tram-front', group: 'city', name: 'Tramvaj' },
     ferry: { icon: 'ship', group: 'city', name: 'Loď' },
+    bike: { icon: 'bike', group: 'bike', name: 'Na kole' },
+    walk: { icon: 'footprints', group: 'walk', name: 'Pěšky' },
     unknown: { icon: 'train-front', group: 'train', name: 'Spoj' },
   };
   const modeOf = leg => MODE[leg.mode] || MODE.unknown;
+  const isAccess = leg => leg && (leg.mode === 'walk' || leg.mode === 'bike');
+  const fmtDist = m => m == null ? '' : (m >= 1000 ? `${(m / 1000).toFixed(1).replace('.', ',')} km` : `${Math.round(m)} m`);
   const ALL_GROUPS = ['train', 'bus', 'city'];
   const RISKY_TRANSFER = 3;   // min – kratší přestup označíme jako riskantní
 
@@ -46,6 +50,7 @@
     c: { icon: 'map-pin', name: 'obec' },
     t: { icon: 'train-front', name: 'vlak' },
     b: { icon: 'bus', name: 'autobus' },
+    a: { icon: 'map-pin', name: 'adresa' },
   };
   const zonesText = z => !z || !z.length ? '' : (z.length === 1 ? `zóna ${z[0]}` : `zóny ${z.join(', ')}`);
   // "Jihomoravský kraj · IDS JMK · zóna 100" – nebo stát u zahraničí.
@@ -102,6 +107,15 @@
     onlyPriced: store.get('onlyPriced', false),
     // pouze spojení (jízdní řád) bez zjišťování cen a bez travel hacků
     connectionsOnly: store.get('connectionsOnly', false),
+    // Přístup na zastávku / ze zastávky (Mapy.cz): 'none' | 'walk' | 'bike'
+    originAccess: store.get('originAccess', 'none'),
+    destinationAccess: store.get('destinationAccess', 'none'),
+    originCoords: null,
+    destinationCoords: null,
+    maxOriginMin: store.get('maxOriginMin', ''),
+    maxDestMin: store.get('maxDestMin', ''),
+    mapyOpen: false,
+    mapyBusy: false,
     // jen regionální vlaky v Německu a Rakousku – posílá se se hledáním (ptá se tak i DB a ÖBB)
     regional: store.get('regional', false),
     pareto: store.get('pareto', true),
@@ -110,6 +124,7 @@
     off: new Set(),               // vypnutí dopravci (podle jména na úseku)
     open: null,
     stopsOpen: new Set(),
+    routeMaps: new Map(),         // id spoje -> {status, data, error}
     cur: store.get('cur', 'CZK'),
     data: null,                   // poslední snímek ze serveru
     searching: false,
@@ -164,11 +179,12 @@
     const history = store.get('history', []).filter(n => n !== from && n !== to);
     store.set('history', [from, to, ...history].slice(0, 20));
     store.set('last', { from, to });
-    S.routes = [{ from, to }, ...S.routes.filter(r => !(r.from === from && r.to === to))].slice(0, 5);
+    const entry = { from, to, originAccess: S.originAccess, destinationAccess: S.destinationAccess };
+    S.routes = [entry, ...S.routes.filter(r => !(r.from === from && r.to === to && (r.originAccess || 'none') === S.originAccess && (r.destinationAccess || 'none') === S.destinationAccess))].slice(0, 5);
     store.set('routes', S.routes);
   }
 
-  // ---- našeptávač zastávek ---------------------------------------------------
+  // ---- našeptávač zastávek a adres -------------------------------------------
   // Jeden seznam pod aktivním polem. Leží mimo formulář,
   // pozice se počítá z buňky pole.
   const sugBox = document.createElement('div');
@@ -200,6 +216,9 @@
   }
 
   function placeSub(p) {
+    if (p.kind === 'a') {
+      return [p.label || 'adresa', p.location, 'Mapy.cz'].filter(Boolean).join(' · ');
+    }
     const parts = [p.country && p.kind === 'c' ? 'město' : PLACE_KIND[p.kind] ? PLACE_KIND[p.kind].name : ''];
     if (p.obec && p.obec !== p.name) parts.push(p.obec);
     if (p.okres && p.kind === 'c' && p.okres !== p.name && p.kraj !== 'Hlavní město Praha') parts.push(`okres ${p.okres}`);
@@ -250,7 +269,7 @@
       return renderSuggest();
     }
     try {
-      const res = await fetch(`/api/stations?q=${encodeURIComponent(q)}&limit=10`);
+      const res = await fetch(`/api/stations?q=${encodeURIComponent(q)}&limit=10&addresses=1`);
       const data = await res.json();
       if (seq !== sug.seq || sug.input !== input) return;      // mezitím psal dál
       sug.items = data.places || [];
@@ -263,7 +282,26 @@
     const p = sug.items[i];
     if (!p || !sug.input) return;
     sug.input.value = p.name;
-    const next = sug.input === fFrom ? fTo : fDate;
+    const isOrigin = sug.input === fFrom;
+    const hasCoords = p.lat != null && p.lon != null;
+    if (isOrigin) {
+      S.originCoords = hasCoords ? { lat: p.lat, lon: p.lon } : null;
+      if (p.kind === 'a' && S.originAccess === 'none') {
+        S.originAccess = 'walk';
+        persistOptions();
+        renderControls();
+        toast('Vybrána adresa – zapnuto „Na zastávku: Pěšky“ (lze přepnout na Kolo).');
+      }
+    } else {
+      S.destinationCoords = hasCoords ? { lat: p.lat, lon: p.lon } : null;
+      if (p.kind === 'a' && S.destinationAccess === 'none') {
+        S.destinationAccess = 'walk';
+        persistOptions();
+        renderControls();
+        toast('Vybrána adresa – zapnuto „Ze zastávky: Pěšky“ (lze přepnout na Kolo).');
+      }
+    }
+    const next = isOrigin ? fTo : fDate;
     closeSuggest();
     next.focus();
   }
@@ -275,6 +313,8 @@
     input.setAttribute('aria-expanded', 'false');
     input.setAttribute('spellcheck', 'false');
     input.addEventListener('input', () => {
+      if (input === fFrom) S.originCoords = null;
+      else if (input === fTo) S.destinationCoords = null;
       sug.input = input;
       clearTimeout(sug.timer);
       sug.timer = setTimeout(() => loadSuggest(input), 110);
@@ -291,7 +331,7 @@
       else if (ev.key === 'ArrowUp') { sug.active = sug.active <= 0 ? n - 1 : sug.active - 1; renderSuggest(); ev.preventDefault(); }
       else if (ev.key === 'Enter' && sug.active >= 0) { pickSuggest(sug.active); ev.preventDefault(); }
       else if (ev.key === 'Escape') { closeSuggest(); ev.preventDefault(); }
-      else if (ev.key === 'Tab' && sug.active >= 0) { input.value = sug.items[sug.active].name; closeSuggest(); }
+      else if (ev.key === 'Tab' && sug.active >= 0) { pickSuggest(sug.active); }
     });
   }
 
@@ -315,6 +355,12 @@
       trainsOnly,
       connectionsOnly: S.connectionsOnly,
       roundTrip: S.connectionsOnly ? null : (fRet.value || null),
+      originAccess: S.originAccess,
+      destinationAccess: S.destinationAccess,
+      originCoords: S.originAccess !== 'none' ? S.originCoords : null,
+      destinationCoords: S.destinationAccess !== 'none' ? S.destinationCoords : null,
+      maxOriginMinutes: S.maxOriginMin ? Number(S.maxOriginMin) : null,
+      maxDestinationMinutes: S.maxDestMin ? Number(S.maxDestMin) : null,
     };
   }
 
@@ -335,12 +381,17 @@
     S.searching = true;
     S.open = null;
     S.stopsOpen.clear();
+    S.routeMaps.clear();
     S.off.clear();
     S.problemsOpen = false;
     S.trace = [];
     S.data = {
       done: false,
-      query: { from: body.from, to: body.to, departure: `${body.date}T${body.time}`, roundTrip: body.roundTrip, trainsOnly: body.trainsOnly, connectionsOnly: body.connectionsOnly },
+      query: {
+        from: body.from, to: body.to, departure: `${body.date}T${body.time}`,
+        roundTrip: body.roundTrip, trainsOnly: body.trainsOnly, connectionsOnly: body.connectionsOnly,
+        originAccess: body.originAccess, destinationAccess: body.destinationAccess,
+      },
       providers: body.providers.map(name => ({ name, status: 'running', detail: 'hledám…' })),
       problems: [], journeys: [],
     };
@@ -483,7 +534,7 @@
     // a schovaly by box s přestupem mezi vlaky.
     const legs = j.legs.filter(l => !(l.mode === 'walk' && l.from === l.to && minutes(l.arr) - minutes(l.dep) < 1));
     j = { ...j, legs };
-    const vehicles = legs.filter(l => l.mode !== 'walk');
+    const vehicles = legs.filter(l => !isAccess(l));
     const waits = [];
     for (let i = 1; i < vehicles.length; i++) {
       const prev = vehicles[i - 1], next = vehicles[i];
@@ -495,8 +546,10 @@
       realTransfers: Math.max(0, vehicles.length - 1),
       minWait: waits.length ? Math.min(...waits.map(w => w.gap)) : Infinity,
       groups: [...new Set(vehicles.map(v => modeOf(v).group))],
-      carriers: [...new Set(vehicles.map(v => v.carrier || j.provider))],
+      carriers: vehicles.length ? [...new Set(vehicles.map(v => v.carrier || j.provider))] : [j.provider],
       walkMin: j.legs.filter(l => l.mode === 'walk').reduce((s, l) => s + minutes(l.arr) - minutes(l.dep), 0),
+      bikeMin: j.legs.filter(l => l.mode === 'bike').reduce((s, l) => s + minutes(l.arr) - minutes(l.dep), 0),
+      accessDistM: j.legs.filter(isAccess).reduce((s, l) => s + (l.distanceM || 0), 0),
     };
   }
 
@@ -650,8 +703,65 @@
 
   function renderControls() {
     document.querySelectorAll('#cur-seg input').forEach(i => { i.checked = i.value === S.cur; });
+    renderAccessBar();
+    renderMapyPanel();
     renderQuickBar();
     renderSheet();
+  }
+
+  function accessSeg(name, current, ariaLabel) {
+    const opts = [
+      ['none', 'Zastávka', null],
+      ['walk', 'Pěšky', 'footprints'],
+      ['bike', 'Na kole', 'bike'],
+    ];
+    return `<div class="seg seg-dark access-seg" role="radiogroup" aria-label="${ariaLabel}">${opts.map(([v, label, ic]) =>
+      `<label><input type="radio" name="${name}" value="${v}" data-act="seg" data-key="${name}" ${current === v ? 'checked' : ''}><span>${ic ? icon(ic, 13) : ''}${label}</span></label>`
+    ).join('')}</div>`;
+  }
+
+  function renderAccessBar() {
+    const box = $('#access-bar');
+    if (!box) return;
+    fFrom.placeholder = S.originAccess !== 'none' ? 'Adresa (např. Domanín 87)' : 'Zastávka nebo obec';
+    fTo.placeholder = S.destinationAccess !== 'none' ? 'Adresa (např. Telč, náměstí)' : 'Zastávka nebo obec';
+    const mapyInfo = S.meta && S.meta.mapy ? S.meta.mapy : { configured: false };
+    const mapyLabel = mapyInfo.configured ? 'Mapy.cz API ✓' : 'Mapy.cz API';
+    put(box, `<div class="access-group"><span class="access-label">Na zastávku</span>${accessSeg('originAccess', S.originAccess, 'Na zastávku')}</div>`
+      + `<div class="access-group"><span class="access-label">Ze zastávky</span>${accessSeg('destinationAccess', S.destinationAccess, 'Ze zastávky')}</div>`
+      + `<button type="button" class="access-mapy-btn ${mapyInfo.configured ? 'on' : ''}" data-act="mapy-toggle" aria-expanded="${S.mapyOpen}" title="Nastavení Mapy.cz REST API klíče a časových limitů chůze/kola"><span class="dot"></span>${icon('map', 13)}<span>${mapyLabel}</span>${icon(S.mapyOpen ? 'chevron-up' : 'chevron-down', 13)}</button>`);
+  }
+
+  function renderMapyPanel() {
+    const box = $('#mapy-panel');
+    if (!box) return;
+    if (!S.mapyOpen) { put(box, ''); return; }
+    const m = (S.meta && S.meta.mapy) || { configured: false, source: null, masked: '' };
+    const statusText = m.source === 'env'
+      ? `Aktivní z proměnné prostředí <code>MAPY_CZ_API_KEY</code> (<code>${esc(m.masked)}</code>).`
+      : m.source === 'file'
+        ? `Uložen lokálně (<code>${esc(m.masked)}</code>).`
+        : 'Klíč není nastaven – cesta z adresy i mapa celé trasy fungují i bez něj (odhad + OpenStreetMap + odkazy do Mapy.com); s bezplatným klíčem získáte přesné pěší/cyklo trasy, podklady Mapy.cz a našeptávač adres.';
+    put(box, `<div class="mapy-panel-box">
+      <div class="mapy-cell">
+        <span class="mapy-title">Mapy.cz REST API klíč</span>
+        <span class="mapy-hint">${statusText}</span>
+        <div class="mapy-key-row">
+          <input type="password" id="mapy-key-input" placeholder="Vložte Mapy.cz API klíč…" autocomplete="off" ${S.mapyBusy ? 'disabled' : ''}>
+          <button type="button" class="btn main" data-act="mapy-save" ${S.mapyBusy ? 'disabled' : ''}>Uložit klíč</button>
+          ${m.source === 'file' ? `<button type="button" class="btn" data-act="mapy-clear" ${S.mapyBusy ? 'disabled' : ''}>Smazat</button>` : ''}
+        </div>
+        <span class="mapy-hint">Klíč získáte zdarma na <a href="https://developer.mapy.com/" target="_blank" rel="noopener">developer.mapy.com</a> (250 000 kreditů/měsíc zdarma). Ukládá se jen lokálně.</span>
+      </div>
+      <div class="mapy-cell">
+        <span class="mapy-title">Limity cesty na zastávku / ze zastávky</span>
+        <div class="mapy-limits">
+          <label>Na zastávku max. <input type="number" min="5" max="180" value="${esc(S.maxOriginMin)}" placeholder="auto" data-act="max-origin-min"> min</label>
+          <label>Ze zastávky max. <input type="number" min="5" max="180" value="${esc(S.maxDestMin)}" placeholder="auto" data-act="max-dest-min"> min</label>
+        </div>
+        <span class="mapy-hint">Při volbě <strong>Pěšky</strong> nebo <strong>Na kole</strong> vyhledávač zkusí jak nejbližší zastávku, tak blízké přestupní uzly (např. dojet na kole z Domanína do Třeboně na rychlý bus/vlak) a srovná čas i cenu.</span>
+      </div>
+    </div>`);
   }
 
   function renderResults() {
@@ -798,6 +908,9 @@
     const hints = [];
     if (q.trainsOnly && !(S.modes.length === 1 && S.modes[0] === 'train')) hints.push('Hledal jsem jen vlaky. Autobusy a MHD přidá nové hledání.');
     if (!!q.connectionsOnly !== !!S.connectionsOnly) hints.push(S.connectionsOnly ? 'Jen jízdní řád platí od dalšího hledání.' : 'Tyhle výsledky jsou bez cen. Ceny zjistí nové hledání.');
+    if ((q.originAccess || 'none') !== S.originAccess || (q.destinationAccess || 'none') !== S.destinationAccess) {
+      hints.push('Změnili jste dopravu na zastávku / ze zastávky – nové hledání přepočítá trasy i blízké uzly.');
+    }
     put($('#hints'), hints.map(h => `<div class="hint"><p>${h}</p><button type="button" class="btn" data-act="research">Hledat znovu</button></div>`).join(''));
   }
 
@@ -849,7 +962,7 @@
   function track(j, sc) {
     const pos = (a, b) => { const l = sc.at(a), r = Math.min(100, sc.at(b)); return l >= 100 ? null : `left:${l.toFixed(2)}%;width:${Math.max(0.6, r - l).toFixed(2)}%`; };
     const parts = [`<i class="thread" style="${pos(j.depM, j.arrM)}"></i>`];
-    j.vehicles.forEach(v => {
+    j.legs.forEach(v => {
       const style = pos(minutes(v.dep), minutes(v.arr));
       if (style) parts.push(`<i class="run ${modeOf(v).group}" style="${style}"><b>${esc(shortLine(v))}</b></i>`);
     });
@@ -871,12 +984,26 @@
 
   function badge(leg) {
     const m = modeOf(leg);
+    if (isAccess(leg)) {
+      const min = Math.max(1, Math.round(minutes(leg.arr) - minutes(leg.dep)));
+      const dist = leg.distanceM != null ? ` · ${fmtDist(leg.distanceM)}` : '';
+      return `<span class="ride ${m.group}" title="${esc(m.name)}: ${esc(leg.from)} → ${esc(leg.to)}">${icon(m.icon, 14)}${min} min${dist}</span>`;
+    }
     return `<span class="ride ${m.group}" title="${esc(leg.carrier || '')}">${icon(m.icon, 14)}${esc(legLabel(leg))}</span>`;
   }
 
   function routeStrip(j) {
     const first = j.legs[0], last = j.legs[j.legs.length - 1];
     const parts = [`<span class="stn">${esc(shortStation(first.from))}</span>`];
+    if (!j.vehicles.length && isAccess(first)) {
+      parts.push(badge(first));
+      parts.push(`<span class="stn">${esc(shortStation(last.to))}</span>`);
+      return `<div class="strip">${parts.join('')}</div>`;
+    }
+    if (isAccess(first) && j.vehicles.length) {
+      parts.push(badge(first));
+      parts.push(`<span class="change">${esc(shortStation(first.to))}</span>`);
+    }
     j.vehicles.forEach((v, i) => {
       if (i) {
         const w = j.waits[i - 1], risk = w.gap < RISKY_TRANSFER;
@@ -884,6 +1011,10 @@
       }
       parts.push(badge(v));
     });
+    if (last !== first && isAccess(last) && j.vehicles.length) {
+      parts.push(`<span class="change">${esc(shortStation(last.from))}</span>`);
+      parts.push(badge(last));
+    }
     parts.push(`<span class="stn">${esc(shortStation(last.to))}</span>`);
     return `<div class="strip">${parts.join('')}</div>`;
   }
@@ -962,6 +1093,19 @@
       else box.insertBefore(el, next);
     }
     for (const [id, el] of rowsById) if (!keep.has(id)) { el.remove(); rowsById.delete(id); }
+    mountOpenRouteMap();
+  }
+
+  function mountOpenRouteMap(force = false) {
+    if (!S.open || !window.RouteMap) return;
+    const entry = S.routeMaps.get(S.open);
+    if (!entry || entry.status !== 'ready' || !entry.data || !entry.data.bounds) return;
+    const row = rowsById.get(S.open);
+    const host = row ? row.querySelector('[data-route-map]') : null;
+    if (!host) return;
+    if (!force && host.vsMapData === entry.data) return;
+    host.vsMapData = entry.data;
+    window.RouteMap.mount(host, entry.data);
   }
 
   // ---- podrobnosti spoje ----------------------------------------------------------
@@ -970,12 +1114,56 @@
     return text ? `<small title="${esc(p.idsName || p.country || '')}">${esc(text)}</small>` : '';
   }
 
+  function routeMapBlock(j) {
+    const entry = S.routeMaps.get(j.id);
+    if (!entry || entry.status === 'loading') {
+      return `<div class="route-map-wrap"><div class="rm-status">${icon('loader-circle', 15, 'spin')}<span>Načítám mapu celé trasy včetně zastávek a přestupů…</span></div></div>`;
+    }
+    if (entry.status === 'error') {
+      return `<div class="route-map-wrap"><div class="rm-status">${icon('triangle-alert', 15)}<span>${esc(entry.error || 'Mapu se nepodařilo načíst.')}</span><button type="button" class="link" data-act="route-map-retry" data-key="${esc(j.id)}">Zkusit znovu</button></div></div>`;
+    }
+    if (!entry.data || !entry.data.bounds) {
+      return `<div class="route-map-wrap"><div class="rm-status">${icon('map', 15)}<span>Pro tento spoj se nepodařilo určit polohu zastávek na mapě.</span></div></div>`;
+    }
+    return `<div class="route-map-wrap" data-route-map="${esc(j.id)}"></div>`;
+  }
+
+  async function ensureRouteMap(id, force = false) {
+    const prev = S.routeMaps.get(id);
+    if (!force && prev && (prev.status === 'loading' || prev.status === 'ready')) return;
+    const j = findJourney(id);
+    if (!j || !j.legs || !j.legs.length) return;
+    S.routeMaps.set(id, { status: 'loading', data: null, error: '' });
+    if (S.open === id) renderResults();
+    try {
+      const res = await fetch('/api/route-map', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ legs: j.legs }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        S.routeMaps.set(id, { status: 'error', data: null, error: json.error || 'Mapu se nepodařilo načíst.' });
+      } else {
+        S.routeMaps.set(id, { status: 'ready', data: json, error: '' });
+      }
+    } catch (e) {
+      S.routeMaps.set(id, { status: 'error', data: null, error: 'Server neodpovídá při načítání mapy.' });
+    }
+    if (S.open === id) renderResults();
+  }
+
   function journeyDetail(j) {
     const steps = [];
     j.legs.forEach((leg, i) => {
       const length = dur(minutes(leg.arr) - minutes(leg.dep));
-      if (leg.mode === 'walk') {
-        steps.push(`<li class="walk"><time>${hhmm(leg.dep)}</time><div>${icon('footprints', 16)} Přesun ${length}: ${esc(leg.from)} – ${esc(leg.to)}</div></li>`);
+      if (isAccess(leg)) {
+        const isBike = leg.mode === 'bike';
+        const distTxt = leg.distanceM != null ? `, ${fmtDist(leg.distanceM)}` : '';
+        const mapHtml = leg.mapLink
+          ? `<a class="map-link" href="${esc(leg.mapLink)}" target="_blank" rel="noopener">Trasa na Mapy.cz ${icon('arrow-up-right', 12)}</a>`
+          : '';
+        steps.push(`<li class="walk ${isBike ? 'bike' : ''}"><time>${hhmm(leg.dep)}</time><div>${icon(isBike ? 'bike' : 'footprints', 16)} ${isBike ? 'Na kole' : 'Pěšky'} ${length}${distTxt}: ${esc(leg.from)} – ${esc(leg.to)}${mapHtml}</div></li>`);
       } else {
         const m = modeOf(leg), key = j.id + '#' + i, mid = leg.stops.slice(1, -1), on = S.stopsOpen.has(key);
         const end = leg.stops[leg.stops.length - 1];
@@ -989,7 +1177,7 @@
         </li>`);
       }
       const next = j.legs[i + 1];
-      if (next && leg.mode !== 'walk' && next.mode !== 'walk') {
+      if (next && !isAccess(leg) && !isAccess(next)) {
         const gap = Math.round(minutes(next.dep) - minutes(leg.arr));
         if (gap > 0) {
           const risk = gap < RISKY_TRANSFER;
@@ -1004,8 +1192,10 @@
     // "od" je u ÖBB jen předložka k ceně ("od 22 €"), jako tarif nic neříká.
     const fareLabel = fare && fare.label !== 'od' ? fare.label : '';
     if (fare && (fare.tariff || fareLabel)) rows.push(['Tarif', [fareLabel, fare.tariff].filter(Boolean).join(', ')]);
+    if (j.bikeMin) rows.push(['Na kole', dur(j.bikeMin)]);
     if (j.walkMin) rows.push(['Pěšky', dur(j.walkMin)]);
-    const rides = j.legs.filter(l => l.mode !== 'walk');
+    if (j.accessDistM) rows.push(['Vzdálenost pěšky / kolo', fmtDist(j.accessDistM)]);
+    const rides = j.legs.filter(l => !isAccess(l));
     const startInfo = (rides[0] || j.legs[0]).fromInfo, endInfo = (rides[rides.length - 1] || j.legs[j.legs.length - 1]).toInfo;
     const zoneOf = p => p && p.zones && p.zones.length ? `${p.ids} ${p.zones.join(', ')}` : '';
     if (zoneOf(startInfo) || zoneOf(endInfo)) rows.push(['Tarifní zóny', `${zoneOf(startInfo) || '?'} – ${zoneOf(endInfo) || '?'}`]);
@@ -1022,7 +1212,7 @@
       `<li><div>${esc(s.from)} – ${esc(s.to)}<small>${esc(s.provider)}</small></div><strong>${esc(s.priceLabel)}</strong>${s.link ? `<a href="${esc(s.link)}" target="_blank" rel="noopener">Koupit</a>` : ''}</li>`).join('')}</ol>` : '';
     // cena tam i zpět je v souhrnu – poznámka „↔ …“ by ji jen opakovala
     const notes = j.notes.filter(n => !(j.roundTrip && n.startsWith('↔'))).map(n => `<p class="note">${esc(n)}</p>`).join('');
-    return `<div class="detail"><ol class="itin">${steps.join('')}</ol>
+    return `<div class="detail">${routeMapBlock(j)}<ol class="itin">${steps.join('')}</ol>
       <aside class="ticket"><dl>${rows.map(([k, v]) => `<div><dt>${k}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl>
         ${notes}${segments}${faresHtml}
         ${!connOnly && j.price == null && j.fareStatus === 'unknown' ? '<p class="note">Cenu tento zdroj neuvádí. Ověřte ji u dopravce.</p>' : ''}
@@ -1044,13 +1234,16 @@
     if (j.roundTrip) lines.push(`Tam i zpět: ${money(j.roundTrip.price)} (${j.roundTrip.how.join('; ')})`);
     lines.push('');
     j.legs.forEach((leg, i) => {
-      if (leg.mode === 'walk') {
-        lines.push(`  • Přesun pěšky (${dur(minutes(leg.arr) - minutes(leg.dep))}): ${leg.from} → ${leg.to}`);
+      if (isAccess(leg)) {
+        const who = leg.mode === 'bike' ? 'Na kole' : 'Pěšky';
+        const dist = leg.distanceM != null ? `, ${fmtDist(leg.distanceM)}` : '';
+        lines.push(`  • ${hhmm(leg.dep)}–${hhmm(leg.arr)} ${who} (${dur(minutes(leg.arr) - minutes(leg.dep))}${dist}): ${leg.from} → ${leg.to}`);
+        if (leg.mapLink) lines.push(`    Mapy.cz: ${leg.mapLink}`);
       } else {
         lines.push(`  • ${hhmm(leg.dep)} ${leg.from} → ${hhmm(leg.arr)} ${leg.to} [${legLabel(leg)}, ${leg.carrier || j.provider}]`);
       }
       const next = j.legs[i + 1];
-      if (next && leg.mode !== 'walk' && next.mode !== 'walk') {
+      if (next && !isAccess(leg) && !isAccess(next)) {
         const gap = Math.round(minutes(next.dep) - minutes(leg.arr));
         if (gap > 0) lines.push(`    ↳ přestup ${gap} min (${next.from})`);
       }
@@ -1284,6 +1477,7 @@
     const errors = Object.entries(m.loadErrors || {});
     lines.push(errors.length ? `Moduly, které se nenačetly:\n${errors.map(([k, e]) => `  ${k}: ${e}`).join('\n')}` : 'Všechny moduly se načetly.');
     lines.push(`Prohlížeč pro ZSSK a OneTicket (Playwright): ${m.playwright ? 'ano' : 'ne'}`);
+    if (m.mapy) lines.push(`Mapy.cz REST API: ${m.mapy.configured ? `ano (${m.mapy.source})` : 'ne (odhad + OSM + odkazy)'}`);
     if (S.data) {
       const q = S.data.query || {};
       lines.push('', `Poslední hledání: ${q.from} → ${q.to}, ${q.departure}${S.data.done ? '' : ' (běží)'}`);
@@ -1305,6 +1499,7 @@
     const total = S.data ? S.data.journeys.length : 0;
     const lines = [
       `Zobrazeno ${visibleJourneys().length} z ${total} spojení, řazení ${S.sort}, měna ${S.cur}`,
+      `Přístup: na zastávku ${S.originAccess}, ze zastávky ${S.destinationAccess}`,
       `Filtry: druhy ${[...S.modes].join(', ') || '–'}, přestupy ${S.maxT}, rezerva +${S.buffer} min, pouze spojení (bez cen) ${S.connectionsOnly ? 'ano' : 'ne'}, jen s cenou ${S.onlyPriced ? 'ano' : 'ne'}, regionální ${S.regional ? 'ano' : 'ne'}, skrýt dražší i pomalejší ${S.pareto ? 'ano' : 'ne'}, skrýt horší se stejným odjezdem ${S.sameDep ? 'ano' : 'ne'}`,
       `Skrytí dopravci: ${[...S.off].join(', ') || '–'}`,
       `Zapnuté zdroje v prohlížeči: ${S.providersOn ? [...S.providersOn].join(', ') : '–'}`,
@@ -1335,6 +1530,30 @@
   }
 
   // ---- akce ----------------------------------------------------------------
+  async function saveMapyKey(keyVal) {
+    S.mapyBusy = true;
+    renderMapyPanel();
+    try {
+      const res = await fetch('/api/settings/mapy-key', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ apiKey: keyVal }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        toast(data.error || 'Klíč se nepodařilo uložit.');
+      } else {
+        if (S.meta) S.meta.mapy = data.mapy;
+        toast(keyVal ? 'Mapy.cz API klíč uložen.' : 'Mapy.cz API klíč smazán.', 'check');
+      }
+    } catch (e) {
+      toast('Server neodpovídá – klíč nebyl uložen.');
+    } finally {
+      S.mapyBusy = false;
+      renderControls();
+    }
+  }
+
   function persistOptions() {
     if (S.providersOn) store.set('providers', [...S.providersOn]);
     store.set('hacks', [...S.hacksOn]);
@@ -1342,6 +1561,10 @@
     store.set('passes', S.passes);
     store.set('onlyPriced', S.onlyPriced);
     store.set('connectionsOnly', S.connectionsOnly);
+    store.set('originAccess', S.originAccess);
+    store.set('destinationAccess', S.destinationAccess);
+    store.set('maxOriginMin', S.maxOriginMin);
+    store.set('maxDestMin', S.maxDestMin);
     store.set('regional', S.regional);
     store.set('pareto', S.pareto);
     store.set('sameDep', S.sameDep);
@@ -1360,6 +1583,15 @@
       S.modes = m.length ? m : [...ALL_GROUPS];
     },
     'connections-only'() { S.connectionsOnly = !S.connectionsOnly; },
+    'mapy-toggle'() { S.mapyOpen = !S.mapyOpen; },
+    'mapy-save'() {
+      const inp = $('#mapy-key-input');
+      const val = inp ? inp.value.trim() : '';
+      if (!val) { toast('Vložte prosím Mapy.cz API klíč.'); return false; }
+      saveMapyKey(val);
+      return false;
+    },
+    'mapy-clear'() { saveMapyKey(''); return false; },
     sheet(key) {
       S.sheet = key;
       renderSheet();
@@ -1391,6 +1623,12 @@
       if (!r) return;
       fFrom.value = r.from;
       fTo.value = r.to;
+      S.originCoords = null;
+      S.destinationCoords = null;
+      if (r.originAccess) S.originAccess = r.originAccess;
+      if (r.destinationAccess) S.destinationAccess = r.destinationAccess;
+      persistOptions();
+      renderControls();
       startSearch();
       return false;
     },
@@ -1448,7 +1686,11 @@
     },
     'prov-all'() { S.providersOn = new Set(S.meta.providers.map(p => p.name)); },
     disable(key) { S.providersOn.delete(key); toast(`${key} je vypnutý pro další hledání.`); },
-    toggle(key) { S.open = S.open === key ? null : key; },
+    toggle(key) {
+      S.open = S.open === key ? null : key;
+      if (S.open) ensureRouteMap(S.open);
+    },
+    'route-map-retry'(key) { ensureRouteMap(key, true); return false; },
     'diag-download'() { downloadDiag(); return false; },
     refresh() { startSearch(null, true); return false; },
     'diag-copy'() {
@@ -1506,6 +1748,7 @@
     }
     if (ev.key === 'Escape') {
       if (!sugBox.hidden) { closeSuggest(); return; }
+      if (S.mapyOpen) { S.mapyOpen = false; renderControls(); return; }
     }
   });
   document.addEventListener('change', ev => {
@@ -1515,11 +1758,17 @@
       const pinned = el.value !== 'system';
       document.querySelector('meta[name="color-scheme"]').content = pinned ? el.value : 'light dark';
       try { pinned ? localStorage.setItem('vs.theme', el.value) : localStorage.removeItem('vs.theme'); } catch (e) { /* jen pohodlí */ }
+      mountOpenRouteMap(true);
     } else if (el.dataset.act === 'pax-in') {
       const p = S.pax[Number(el.dataset.key)];
       if (p) p.inKarta = el.value;
     } else if (el.dataset.act === 'seg') {
       S[el.dataset.key] = el.dataset.key === 'buffer' ? Number(el.value) : el.value;
+    } else if (el.dataset.act === 'max-origin-min' || el.dataset.act === 'max-dest-min') {
+      const raw = el.value.trim();
+      const val = raw ? String(Math.max(5, Math.min(180, parseInt(raw, 10) || 0))) : '';
+      if (el.dataset.act === 'max-origin-min') S.maxOriginMin = val;
+      else S.maxDestMin = val;
     } else if (el.dataset.act === 'age') {
       const v = Math.max(0, Math.min(120, parseInt(el.value, 10) || 0));
       const p = S.pax[Number(el.dataset.key) || 0];
@@ -1541,7 +1790,14 @@
   fDate.addEventListener('change', () => { renderQuickBar(); if (S.calData) renderCalendar(); });
   fTime.addEventListener('change', renderQuickBar);
   $('#cancel-btn').addEventListener('click', cancelSearch);
-  $('#swap-btn').addEventListener('click', () => { const a = fFrom.value; fFrom.value = fTo.value; fTo.value = a; });
+  $('#swap-btn').addEventListener('click', () => {
+    const a = fFrom.value; fFrom.value = fTo.value; fTo.value = a;
+    const acc = S.originAccess; S.originAccess = S.destinationAccess; S.destinationAccess = acc;
+    const coords = S.originCoords; S.originCoords = S.destinationCoords; S.destinationCoords = coords;
+    const lim = S.maxOriginMin; S.maxOriginMin = S.maxDestMin; S.maxDestMin = lim;
+    persistOptions();
+    renderControls();
+  });
   sheet.addEventListener('close', () => { S.sheet = null; $('#sheet-body').vsHtml = null; });
   // Klik vedle panelu ho zavře i tam, kde prohlížeč nezná closedby.
   if (!('closedBy' in HTMLDialogElement.prototype)) {

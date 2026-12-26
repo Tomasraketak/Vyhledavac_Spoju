@@ -11,7 +11,7 @@ from dataclasses import replace
 from decimal import Decimal
 from typing import Any
 
-from ..models import FareStatus, Journey, Leg, Mode, SearchQuery
+from ..models import ACCESS_MODES, FareStatus, Journey, Leg, Mode, SearchQuery
 from ..normalize import same_place
 from ..registry import FILTERS
 from .base import Filter
@@ -116,7 +116,7 @@ class MinTransferTime(Filter):
             gaps = [
                 journey.legs[i + 1].departure - journey.legs[i].arrival
                 for i in range(len(journey.legs) - 1)
-                if journey.legs[i + 1].mode is not Mode.WALK
+                if journey.legs[i].mode not in ACCESS_MODES and journey.legs[i + 1].mode not in ACCESS_MODES
             ]
             if all(gap >= limit for gap in gaps):
                 out.append(journey)
@@ -135,7 +135,7 @@ class OnlyModes(Filter):
         if not wanted:
             return journeys
         allowed = {Mode(m) if not isinstance(m, Mode) else m for m in wanted}
-        allowed.add(Mode.WALK)  # pěší přesun mezi nádražími nevadí
+        allowed.update(ACCESS_MODES)  # pěší přesun ani dojezd na kole nevadí
         return [j for j in journeys if j.modes <= allowed]
 
 
@@ -277,7 +277,7 @@ _COACH_BRANDS = ("flix", "regiojet")
 
 def _single_coach(journey: Journey) -> tuple[str, Leg] | None:
     """(značka, úsek) u spoje jedním dálkovým autobusem, jinak ``None``."""
-    rides = [leg for leg in journey.legs if leg.mode is not Mode.WALK]
+    rides = [leg for leg in journey.legs if leg.mode not in ACCESS_MODES]
     if len(rides) != 1 or rides[0].mode is not Mode.BUS:
         return None
     text = f"{journey.provider} {rides[0].carrier} {rides[0].line}".lower()
@@ -403,8 +403,8 @@ _TRAIN_NUM_RE = re.compile(r"\d{2,6}")
 
 
 def _real_transfers(journey: Journey) -> int:
-    """Přestupy bez pěších přesunů (ty nejsou přestup na jiný spoj)."""
-    return max(0, sum(1 for leg in journey.legs if leg.mode is not Mode.WALK) - 1)
+    """Přestupy bez pěších přesunů a dojezdu na kole (nejsou přestup na jiný spoj)."""
+    return max(0, sum(1 for leg in journey.legs if leg.mode not in ACCESS_MODES) - 1)
 
 
 def _stop_count(journey: Journey) -> int:
@@ -427,7 +427,7 @@ def _train_numbers(journey: Journey) -> set[str]:
     """Čísla spojů na trase – to je nejspolehlivější identifikátor vlaku."""
     numbers: set[str] = set()
     for leg in journey.legs:
-        if leg.mode is Mode.WALK:
+        if leg.mode in ACCESS_MODES:
             continue
         if leg.line:
             # „000382“ (Transitous) = „RJ 382“ (ČD)
@@ -469,8 +469,8 @@ def _boards_later(journey: Journey, donor: Journey) -> bool:
     hl.n. 10:31)? Jízdenka na delší trasu týmž vlakem platí i od pozdější stanice."""
     from ..normalize import same_place
 
-    rides = [leg for leg in journey.legs if leg.mode is not Mode.WALK]
-    others = [leg for leg in donor.legs if leg.mode is not Mode.WALK]
+    rides = [leg for leg in journey.legs if leg.mode not in ACCESS_MODES]
+    others = [leg for leg in donor.legs if leg.mode not in ACCESS_MODES]
     if len(rides) != 1 or len(others) != 1:
         return False
     return (dt.timedelta(0) < journey.departure - donor.departure <= BOARD_LATER
@@ -478,7 +478,7 @@ def _boards_later(journey: Journey, donor: Journey) -> bool:
 
 
 def _modes(journey: Journey) -> set[Mode]:
-    return {leg.mode for leg in journey.legs if leg.mode is not Mode.WALK}
+    return {leg.mode for leg in journey.legs if leg.mode not in ACCESS_MODES}
 
 
 def _dominates(better: Journey, worse: Journey,

@@ -104,6 +104,7 @@ def report(session: Any, version: dict[str, Any], ui: str = "", log_file: str = 
         f"Jen vlaky: {'ano' if q.trains_only else 'ne'}",
         f"Zpáteční: {q.round_trip or 'ne'}",
         f"Pouze spojení (bez cen): {'ano' if q.connections_only else 'ne'}",
+        f"Přístup na zastávku / ze zastávky: {q.origin_access} / {q.destination_access}",
         f"Dopravci: {', '.join(session.providers)}",
         f"Hacky: {', '.join(session.hacks) or '–'}",
         f"Stav: {'hotovo' if done else 'ještě běží'}",

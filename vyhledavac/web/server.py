@@ -243,6 +243,10 @@ class SearchSession:
         with self.cond:
             if self.done:
                 return
+            for pr in result.provider_results:
+                if pr.provider == "Mapy.cz":
+                    for note in pr.notes:
+                        self._problem("Mapy.cz", note, "soft")
             self.final = result
             self.finish()
 
@@ -336,7 +340,9 @@ class SearchSession:
                           "departure": query.departure.isoformat(timespec="minutes"),
                           "roundTrip": query.round_trip,
                           "trainsOnly": query.trains_only,
-                          "connectionsOnly": query.connections_only},
+                          "connectionsOnly": query.connections_only,
+                          "originAccess": query.origin_access,
+                          "destinationAccess": query.destination_access},
                 "providers": [self.status[name] for name in self.providers],
                 "hacks": {"done": len(self.hacks_done), "total": len(self.hacks)},
                 "problems": list(self.problems),
@@ -440,6 +446,8 @@ class WebApp:
         self.last_seen = time.monotonic()
 
     def meta(self) -> dict[str, Any]:
+        from .. import mapy
+
         rate = self.converter.to_czk(Decimal(1), "EUR")
         return {
             "providers": [{
@@ -458,9 +466,106 @@ class WebApp:
                            for name in IDS_SYSTEMS if name in PASS_EXAMPLES],   # ODIS: km, ne zóny
             "playwright": playwright_available(),
             "eurRate": float(rate) if rate else 25.0,
+            "mapy": mapy.key_status(),
             "loadErrors": {k: str(v) for k, v in LOAD_ERRORS.items()},
             "version": {**version.describe(), "log": str(log_path())},
         }
+
+    def suggest_places(self, q: str, limit: int = 10, *, include_addresses: bool = False) -> list[dict[str, Any]]:
+        """Našeptávač zastávek a obcí + volitelně adres z Mapy.cz REST API."""
+        local = stations.suggest(q, limit)
+        if not include_addresses or len(q.strip()) < 3:
+            return local
+        runner = getattr(self, "runner", None)
+        if runner is None:
+            return local
+        from .. import mapy
+
+        if not mapy.get_api_key():
+            return local
+
+        async def _fetch() -> list[dict[str, Any]]:
+            async with mapy.MapyClient(timeout=3.0) as client:
+                pts = await client.suggest(q, limit=min(6, limit))
+                return [p.to_suggest_dict() for p in pts]
+
+        try:
+            addr_items = runner.submit(_fetch()).result(timeout=3.5)
+        except Exception:
+            return local
+        if not addr_items:
+            return local
+        # Dotaz s číslem domu (např. „Domanín 87“) nebo když lokální databáze nic nenašla:
+        # adresy z Mapy.cz patří nahoru.
+        has_digits = any(ch.isdigit() for ch in q)
+        merged = (addr_items + local) if (has_digits or not local) else (local[: max(4, limit - len(addr_items))] + addr_items)
+        return merged[:limit]
+
+    def build_route_map(self, legs: list[dict[str, Any]]) -> dict[str, Any]:
+        """Sestaví mapová data (polylines, zastávky, přestupy) pro rozkliknutý spoj."""
+        from .. import route_map
+
+        if not isinstance(legs, list) or not legs:
+            return {"bounds": None, "legs": [], "markers": [], "tileMode": "osm", "exactGeometry": False}
+        clean_legs = [item for item in legs[:20] if isinstance(item, dict)]
+        return self.runner.submit(route_map.build_route_map(clean_legs)).result(timeout=18)
+
+    def fetch_map_tile(self, z: int, x: int, y: int) -> tuple[bytes, str] | None:
+        """Proxy pro mapové dlaždice (Mapy.cz s lokálním klíčem, jinak OpenStreetMap)."""
+        from collections import OrderedDict
+        import httpx
+        from .. import mapy
+
+        if not (0 <= z <= 18):
+            return None
+        limit = 1 << z
+        if not (0 <= x < limit and 0 <= y < limit):
+            return None
+
+        key = mapy.get_api_key()
+        source = "mapy" if key else "osm"
+        ck = (source, z, x, y)
+        tile_cache = getattr(self, "_tile_cache", None)
+        if tile_cache is None:
+            tile_cache = OrderedDict()
+            self._tile_cache = tile_cache
+        with self.lock:
+            hit = tile_cache.get(ck)
+            if hit is not None:
+                tile_cache.move_to_end(ck)
+                return hit
+
+        async def _get() -> tuple[bytes, str] | None:
+            headers = {"User-Agent": mapy.USER_AGENT}
+            async with httpx.AsyncClient(timeout=8.0, follow_redirects=True, headers=headers) as client:
+                if key:
+                    try:
+                        r = await client.get(
+                            f"{mapy.API_BASE}/maptiles/basic/256/{z}/{x}/{y}",
+                            params={"apikey": key, "lang": "cs"},
+                        )
+                        if r.status_code == 200 and r.content:
+                            return r.content, r.headers.get("Content-Type", "image/png")
+                    except Exception:
+                        pass
+                try:
+                    r = await client.get(f"https://tile.openstreetmap.org/{z}/{x}/{y}.png")
+                    if r.status_code == 200 and r.content:
+                        return r.content, r.headers.get("Content-Type", "image/png")
+                except Exception:
+                    pass
+            return None
+
+        try:
+            tile = self.runner.submit(_get()).result(timeout=10)
+        except Exception:
+            return None
+        if tile is not None:
+            with self.lock:
+                tile_cache[ck] = tile
+                while len(tile_cache) > 256:
+                    tile_cache.popitem(last=False)
+        return tile
 
     def start_search(self, body: dict[str, Any]) -> SearchSession:
         query = parse_query(body)
@@ -596,11 +701,55 @@ def parse_query(body: dict[str, Any]) -> SearchQuery:
     back = str(body.get("roundTrip") or "")
     modes = frozenset({Mode.TRAIN}) if body.get("trainsOnly") else None
     connections_only = bool(body.get("connectionsOnly"))
+    origin_access = str(body.get("originAccess") or "none").lower()
+    if origin_access not in ("none", "walk", "bike"):
+        raise ValueError("Neplatný režim přístupu na zastávku (none / walk / bike).")
+    destination_access = str(body.get("destinationAccess") or "none").lower()
+    if destination_access not in ("none", "walk", "bike"):
+        raise ValueError("Neplatný režim přístupu ze zastávky (none / walk / bike).")
+    origin_coords = _parse_coords(body.get("originCoords"))
+    destination_coords = _parse_coords(body.get("destinationCoords"))
+    max_origin_min = _parse_pos_int(body.get("maxOriginMinutes"), 180)
+    max_dest_min = _parse_pos_int(body.get("maxDestinationMinutes"), 180)
     return SearchQuery(origin=origin, destination=destination, departure=when,
                        passengers=passengers, modes=modes,
                        round_trip=None if connections_only else (back if back in ("day", "24h") else None),
                        regional_only=bool(body.get("regional")),
-                       connections_only=connections_only)
+                       connections_only=connections_only,
+                       origin_access=origin_access,
+                       destination_access=destination_access,
+                       origin_coords=origin_coords,
+                       destination_coords=destination_coords,
+                       max_origin_minutes=max_origin_min,
+                       max_destination_minutes=max_dest_min)
+
+
+def _parse_coords(raw: Any) -> tuple[float, float] | None:
+    if isinstance(raw, (list, tuple)) and len(raw) == 2:
+        try:
+            lat, lon = float(raw[0]), float(raw[1])
+            if -90.0 <= lat <= 90.0 and -180.0 <= lon <= 180.0:
+                return (lat, lon)
+        except (TypeError, ValueError):
+            return None
+    if isinstance(raw, dict) and "lat" in raw and "lon" in raw:
+        try:
+            lat, lon = float(raw["lat"]), float(raw["lon"])
+            if -90.0 <= lat <= 90.0 and -180.0 <= lon <= 180.0:
+                return (lat, lon)
+        except (TypeError, ValueError):
+            return None
+    return None
+
+
+def _parse_pos_int(raw: Any, maximum: int) -> int | None:
+    if raw is None or raw == "":
+        return None
+    try:
+        val = int(raw)
+    except (TypeError, ValueError):
+        return None
+    return max(5, min(maximum, val)) if val > 0 else None
 
 
 MAX_PASSENGERS = 9
@@ -707,7 +856,31 @@ class Handler(BaseHTTPRequestHandler):
                 limit = max(1, min(30, int((params.get("limit") or ["10"])[0])))
             except ValueError:
                 limit = 10
-            return self._json({"q": q, "places": stations.suggest(q, limit)})
+            want_addr = (params.get("addresses") or ["0"])[0] in ("1", "true", "yes")
+            places = (self.app.suggest_places(q, limit, include_addresses=want_addr)
+                      if hasattr(self.app, "suggest_places") else stations.suggest(q, limit))
+            return self._json({"q": q, "places": places})
+        if path.startswith("/api/map-tile/"):
+            parts = path.strip("/").split("/")
+            if len(parts) == 5:
+                try:
+                    z, x, y = int(parts[2]), int(parts[3]), int(parts[4].removesuffix(".png"))
+                except ValueError:
+                    return self._json({"error": "neplatné souřadnice dlaždice"}, 400)
+                tile = self.app.fetch_map_tile(z, x, y) if hasattr(self.app, "fetch_map_tile") else None
+                if tile is None:
+                    self.send_response(HTTPStatus.NO_CONTENT)
+                    self.end_headers()
+                    return None
+                data, ctype = tile
+                self.send_response(200)
+                self.send_header("Content-Type", ctype)
+                self.send_header("Content-Length", str(len(data)))
+                self.send_header("Cache-Control", "public, max-age=86400")
+                self.end_headers()
+                self.wfile.write(data)
+                return None
+            return self._json({"error": "neplatná cesta dlaždice"}, 400)
         if path.startswith("/api/search/") and path.endswith("/diagnostics.txt"):
             session = self._session(path.split("/")[3])
             if session is None:
@@ -802,6 +975,24 @@ class Handler(BaseHTTPRequestHandler):
             if cal is not None:
                 self.app.cancel(cal)
             return self._json({"ok": True})
+        if path == "/api/route-map":
+            body = self._body()
+            legs = body.get("legs")
+            if not isinstance(legs, list) or not legs:
+                return self._json({"error": "Chybí úseky trasy."}, 400)
+            try:
+                data = self.app.build_route_map(legs)
+            except Exception as exc:  # noqa: BLE001
+                log.warning("sestavení mapy trasy selhalo: %s", exc)
+                return self._json({"error": f"Mapu trasy se nepodařilo načíst: {exc}"}, 502)
+            return self._json(data)
+        if path == "/api/settings/mapy-key":
+            from .. import mapy
+
+            body = self._body()
+            key = str(body.get("apiKey") or "").strip()
+            mapy.save_api_key(key or None)
+            return self._json({"ok": True, "mapy": mapy.key_status()})
         if path == "/api/shutdown" and self.headers.get("X-Vyhledavac") == "restart":
             # Spouštěč nové verze žádá starý server, ať uvolní port.
             log.info("ukončuji se kvůli nové verzi programu")

@@ -175,6 +175,7 @@ python -m vyhledavac Třeboň Lublaň --hacks idos_complete --trace   # vypisuje
 python -m vyhledavac Rijeka Olomouc --trains --hacks idos_complete  # jen vlaky (IDOS „vlaky“, plánovač RAIL)
 python -m vyhledavac Praha Mnichov --dticket --regional   # mám Deutschlandticket, v DE/AT jen regionální vlaky
 python -m vyhledavac Praha Vídeň --bez-cen                # pouze spojení (jízdní řád) bez vyhledávání cen – rychlé
+python -m vyhledavac "Domanín 87" "Telč, náměstí" --na-zastavku bike --ze-zastavky walk  # adresa → adresa (Mapy.cz)
 
 # webové rozhraní (otevře prohlížeč)
 python -m vyhledavac.web
@@ -188,6 +189,21 @@ python -m vyhledavac.mcp --http           # volitelně Streamable HTTP na http:/
 # starší okenní rozhraní (tkinter)
 python -m vyhledavac.gui
 ```
+
+### Cesta z adresy na adresu – pěšky / na kole a Mapy.cz API
+
+Pro každou cestu lze zvlášť nastavit, jak se dostanete **na zastávku** a jak **ze zastávky** (`Zastávka` / `Pěšky` / `Na kole`):
+
+- **Ve webovém rozhraní:** přímo pod vyhledávacím formulářem přepínače **Na zastávku** a **Ze zastávky** + tlačítko **Mapy.cz API** pro uložení klíče a časových limitů. Po rozkliknutí detailu libovolného spoje se zobrazí **interaktivní mapa celé trasy** (cesta na zastávku, všechny úseky vlakem/busem/MHD s nácestnými zastávkami, vyznačené přestupy i závěrečný úsek do cíle).
+- **V CLI:** `--na-zastavku walk|bike` a `--ze-zastavky walk|bike` (případně `--max-pristup MIN` a `--mapy-key KLÍČ`).
+- **V MCP serveru:** parametry `origin_access` a `destination_access` (`none` | `walk` | `bike`) u nástrojů `search_connections` a `search_timetable`.
+
+**Automatické zvážení blízkých přestupních uzlů:** Když zadáte např. *Domanín 87* → *Telč, náměstí* (na zastávku na kole, ze zastávky pěšky), vyhledávač zkusí nejen nejbližší vesnickou zastávku *Domanín, Vrchy*, ale automaticky také silnější uzly v dojezdové vzdálenosti (např. *Třeboň* ~4,6 km na kole). Všechny výsledky s úvodním a závěrečným úsekem (čas, vzdálenost, přímý odkaz na trasu v Mapy.com) ukáže vedle sebe, takže hned porovnáte cenu i celkovou dobu cesty.
+
+**Nastavení Mapy.cz REST API klíče (volitelné):**
+- Bezplatný klíč získáte na [developer.mapy.com](https://developer.mapy.com/) (250 000 kreditů měsíčně zdarma) – přidá přesné pěší/cyklo časy, vzdálenosti a našeptávač adres.
+- Nastavení přes proměnnou prostředí `MAPY_CZ_API_KEY`, parametrem `--mapy-key`, nebo přímo v prohlížeči v panelu **Mapy.cz API** (ukládá se jen lokálně do `~/.cache/vyhledavac/config.json`).
+- **Funguje i bez klíče:** při absenci klíče se použije záložní geokodér (OSM Nominatim / Transitous) + odhad délky a času chůze/jízdy na kole a ke každému úseku se i tak vygeneruje funkční odkaz do Mapy.com.
 
 ### MCP server (Claude Desktop, Claude Code, Antigravity)
 
@@ -232,9 +248,9 @@ naváže na to, co už program zjistil.
 ```
 
 Dostupné MCP nástroje:
-- `search_connections` – plné vyhledání spojení s cenami, slevami, skupinami, předplatným IDS i travel hacky (s parametrem `connections_only: true` také jen jízdní řád bez cen),
+- `search_connections` – plné vyhledání spojení s cenami, slevami, skupinami, předplatným IDS, travel hacky i trasami z adresy na adresu (`origin_access`, `destination_access`),
 - `search_timetable` – rychlé vyhledání **pouze spojení (jízdního řádu) bez cen** (obvykle 1–3 s),
-- `search_stations` – našeptávač stanic, zastávek, měst a tarifních zón IDS,
+- `search_stations` – našeptávač stanic, zastávek, měst, adres (`include_addresses: true`) a tarifních zón IDS,
 - `price_calendar` – cenový kalendář (±3 až ±7 dní),
 - `list_providers` – přehled dopravců, travel hacků, slevových karet a systémů IDS.
 

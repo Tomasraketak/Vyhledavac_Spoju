@@ -34,6 +34,7 @@ def build_parser() -> argparse.ArgumentParser:
             "  python -m vyhledavac Praha Vídeň --date 01.10.2026 --isic --sort price\n"
             "  python -m vyhledavac Praha Vídeň --hacks split_ticket --max-price 800\n"
             "  python -m vyhledavac Praha Vídeň --date 01.10.2026 --flex\n"
+            "  python -m vyhledavac \"Domanín 87\" \"Telč, náměstí\" --na-zastavku bike --ze-zastavky walk\n"
         ),
     )
     parser.add_argument("origin", nargs="?", help="odkud")
@@ -86,6 +87,17 @@ def build_parser() -> argparse.ArgumentParser:
                              "(výchozí 7 dní, tj. ±3 dny; max. 14)")
     parser.add_argument("--bez-cen", "--no-prices", dest="connections_only", action="store_true",
                         help="hledat pouze spojení (jízdní řád) bez zjišťování cen a bez travel hacků – rychlejší")
+    parser.add_argument("--na-zastavku", "--origin-access", dest="origin_access",
+                        choices=["none", "walk", "bike"], default="none",
+                        help="doprava z výchozí adresy na zastávku (none = zadána zastávka, walk = pěšky, bike = na kole)")
+    parser.add_argument("--ze-zastavky", "--destination-access", dest="destination_access",
+                        choices=["none", "walk", "bike"], default="none",
+                        help="doprava ze zastávky na cílovou adresu (none = zadána zastávka, walk = pěšky, bike = na kole)")
+    parser.add_argument("--max-pristup", "--max-access-minutes", dest="max_access_minutes",
+                        type=int, default=None, metavar="MIN",
+                        help="max. doba chůze/jízdy na kole na zastávku i ze zastávky v minutách")
+    parser.add_argument("--mapy-key", dest="mapy_api_key", default=None,
+                        help="Mapy.cz REST API klíč (jinak MAPY_CZ_API_KEY nebo uložený klíč)")
     parser.add_argument("--trace", action="store_true",
                         help="vypisovat úvahy: kde se zkouší lomy jízdenek, u kterých dopravců, co vyšlo")
     return parser
@@ -197,10 +209,14 @@ def render(result: SearchResult, as_json: bool) -> None:
                 "price_czk": float(j.price) if j.price is not None else None,
                 "price_label": None if connections_only else j.price_label,
                 "legs": [
-                    {"from": leg.origin, "to": leg.destination, "line": leg.line,
-                     "mode": leg.mode.value,
-                     "departure": leg.departure.isoformat(),
-                     "arrival": leg.arrival.isoformat()}
+                    {
+                        "from": leg.origin, "to": leg.destination, "line": leg.line,
+                        "mode": leg.mode.value,
+                        "departure": leg.departure.isoformat(),
+                        "arrival": leg.arrival.isoformat(),
+                        **({"distance_m": leg.distance_m} if leg.distance_m is not None else {}),
+                        **({"map_link": leg.map_link} if leg.map_link else {}),
+                    }
                     for leg in j.legs
                 ],
                 "notes": j.notes,
@@ -381,6 +397,7 @@ def render_calendar(days: Sequence[Any], query: SearchQuery, as_json: bool) -> N
 
 async def run(args: argparse.Namespace) -> int:
     connections_only = bool(getattr(args, "connections_only", False))
+    max_access = getattr(args, "max_access_minutes", None)
     query = SearchQuery(
         origin=args.origin,
         destination=args.destination,
@@ -392,6 +409,11 @@ async def run(args: argparse.Namespace) -> int:
         round_trip=None if connections_only else args.zpet,
         regional_only=args.regional,
         connections_only=connections_only,
+        origin_access=getattr(args, "origin_access", "none") or "none",
+        destination_access=getattr(args, "destination_access", "none") or "none",
+        max_origin_minutes=max_access,
+        max_destination_minutes=max_access,
+        mapy_api_key=getattr(args, "mapy_api_key", None),
     )
 
     if getattr(args, "flex", None) is not None:

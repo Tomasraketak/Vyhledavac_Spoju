@@ -34,6 +34,8 @@
   --on-bus: #291c00;
   --city: light-dark(#35659a, #86b1dd);
   --on-city: light-dark(#ffffff, #0b1a2a);
+  --bike: light-dark(#c2410c, #fb923c);
+  --on-bike: light-dark(#ffffff, #231006);
   --warn: light-dark(#a8341d, #ff9d84);
   --warn-bg: light-dark(#fbe6e0, #43231b);
   --plate: "Sofia Sans Extra Condensed", "Arial Narrow", sans-serif;
@@ -313,3 +315,67 @@ svg.i { flex: none; display: inline-block; vertical-align: -.18em; }
 }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: 0s !important; animation-iteration-count: 1 !important; transition-duration: 0s !important; } }
 @media (forced-colors: active) { .run { border: 1px solid; } .switch[aria-checked="true"] .track { background: Highlight; } }
+
+/* ---- přístup na zastávku / ze zastávky (Mapy.cz) ---------------------- */
+.access-bar { display: flex; flex-wrap: wrap; align-items: center; gap: .55rem 1.1rem; margin-block-start: .7rem; color: var(--on-coach); font-size: .875rem; }
+.access-group { display: inline-flex; flex-wrap: wrap; align-items: center; gap: .45rem; }
+.access-label { color: var(--cream); font-size: .8125rem; font-weight: 600; }
+.access-seg span { display: inline-flex; align-items: center; gap: .3rem; padding: .24rem .6rem; font-size: .8125rem; }
+.access-mapy-btn { margin-inline-start: auto; display: inline-flex; align-items: center; gap: .4rem; padding: .28rem .65rem; border-radius: 6px; border: 1px solid color-mix(in srgb, var(--on-coach) 28%, transparent); color: var(--on-coach); font-size: .8125rem; font-weight: 600; }
+.access-mapy-btn:hover { background: color-mix(in srgb, var(--on-coach) 12%, transparent); }
+.access-mapy-btn .dot { width: 7px; height: 7px; border-radius: 50%; background: color-mix(in srgb, var(--on-coach) 45%, transparent); display: inline-block; }
+.access-mapy-btn.on .dot { background: var(--signal); }
+.mapy-panel-box { margin-block-start: .6rem; padding: .9rem 1rem; border-radius: 8px; background: var(--paper); color: var(--ink); display: grid; grid-template-columns: repeat(auto-fit, minmax(17rem, 1fr)); gap: 1rem 1.4rem; }
+.mapy-cell { display: flex; flex-direction: column; gap: .45rem; }
+.mapy-title { font-weight: 700; font-size: .9375rem; }
+.mapy-hint { font-size: .8125rem; color: var(--muted); }
+.mapy-hint a { color: var(--train); }
+.mapy-key-row { display: flex; flex-wrap: wrap; gap: .45rem; align-items: center; }
+.mapy-key-row input { flex: 1 1 13rem; min-inline-size: 0; padding: .4rem .65rem; border: 1.5px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--ink); font-size: .9375rem; }
+.mapy-limits { display: flex; flex-wrap: wrap; gap: .6rem 1.1rem; font-size: .875rem; }
+.mapy-limits label { display: inline-flex; align-items: center; gap: .4rem; }
+.mapy-limits input { width: 4.5rem; padding: .3rem .45rem; border: 1.5px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--ink); font-weight: 600; }
+.run.bike { background: var(--bike); color: var(--on-bike); }
+.run.walk { background: var(--sunken); color: var(--ink); border: 1px dashed var(--muted); }
+.ride.bike { color: var(--bike); }
+.ride.walk { color: var(--muted); font-weight: 600; }
+.walk.bike > div { background: color-mix(in srgb, var(--bike) 14%, var(--paper)); color: var(--bike); border-inline-start: 4px solid var(--bike); }
+.walk .map-link { display: inline-flex; align-items: center; gap: .25rem; margin-inline-start: .5rem; color: var(--train); font-weight: 600; font-size: .875rem; text-decoration: underline; text-underline-offset: .18em; }
+.walk.bike .map-link { color: var(--bike); }
+@media (width < 45rem) {
+  .access-mapy-btn { margin-inline-start: 0; }
+}
+
+/* ---- interaktivní mapa celé trasy v detailu spoje --------------------- */
+.route-map-wrap { grid-column: 1 / -1; background: var(--sunken); border: 1px solid var(--line); border-radius: 8px; padding: .85rem 1rem; display: flex; flex-direction: column; gap: .6rem; }
+.rm-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem .9rem; }
+.rm-head-left { display: flex; flex-wrap: wrap; align-items: center; gap: .45rem .8rem; min-inline-size: 0; }
+.rm-title { font: 700 1.05rem/1 var(--plate); letter-spacing: .02em; text-transform: uppercase; color: var(--muted); }
+.rm-leg-bar { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem; }
+.rm-leg-btn { display: inline-flex; align-items: center; gap: .35rem; padding: .22rem .55rem; border: 1px solid var(--line); border-radius: 5px; background: var(--paper); color: var(--ink); font-size: .8125rem; font-weight: 600; }
+.rm-leg-btn:hover { border-color: var(--train); }
+.rm-leg-btn.active { background: var(--coach); color: var(--on-coach); border-color: var(--coach); }
+.rm-swatch { width: 12px; height: 4px; border-radius: 2px; display: inline-block; flex: none; }
+.rm-swatch.dashed { height: 2px; opacity: .75; }
+.rm-tools { display: inline-flex; align-items: center; gap: .25rem; }
+.rm-tool-btn { width: 28px; height: 28px; display: inline-flex; align-items: center; justify-content: center; border: 1px solid var(--line); border-radius: 5px; background: var(--paper); color: var(--ink); font-size: 1rem; font-weight: 700; line-height: 1; }
+.rm-tool-btn:hover { background: var(--coach); color: var(--on-coach); border-color: var(--coach); }
+.rm-stage { position: relative; inline-size: 100%; block-size: 330px; overflow: hidden; border: 1px solid var(--line); border-radius: 6px; background: var(--paper); background-image: radial-gradient(color-mix(in srgb, var(--ink) 12%, transparent) 1px, transparent 1px); background-size: 20px 20px; cursor: grab; user-select: none; touch-action: none; }
+.rm-stage.tall { block-size: 510px; }
+.rm-stage.dragging { cursor: grabbing; }
+.rm-tiles { position: absolute; inset: 0; pointer-events: none; }
+.rm-tile { position: absolute; width: 256px; height: 256px; display: block; pointer-events: none; }
+:root:has(> head > meta[name="color-scheme"][content="dark"]) .rm-tile { filter: brightness(0.84) contrast(1.06) saturate(0.88); }
+@media (prefers-color-scheme: dark) {
+  :root:has(> head > meta[name="color-scheme"][content="light dark"]) .rm-tile { filter: brightness(0.84) contrast(1.06) saturate(0.88); }
+}
+.rm-svg { position: absolute; inset: 0; display: block; }
+.rm-hit-leg, .rm-stop-dot, .rm-marker { cursor: pointer; }
+.rm-attr { position: absolute; inset-inline-end: 6px; inset-block-end: 6px; padding: 2px 6px; border-radius: 4px; font-size: .6875rem; background: color-mix(in srgb, var(--paper) 88%, transparent); color: var(--muted); pointer-events: none; }
+.rm-tip { font-size: .8125rem; color: var(--muted); min-block-size: 1.2rem; }
+.rm-status { display: flex; align-items: center; gap: .6rem; padding: .35rem 0; font-size: .875rem; color: var(--muted); }
+@media (width < 45rem) {
+  .route-map-wrap { padding: .65rem .75rem; }
+  .rm-stage { block-size: 260px; }
+  .rm-stage.tall { block-size: 400px; }
+}

@@ -82,7 +82,12 @@ class Mode(str, Enum):
     METRO = "metro"
     FERRY = "ferry"
     WALK = "walk"
+    BIKE = "bike"
     UNKNOWN = "unknown"
+
+
+#: Přístupové úseky (pěšky / na kole) – nepočítají se jako přestup na další spoj.
+ACCESS_MODES = frozenset({Mode.WALK, Mode.BIKE})
 
 
 class DiscountCard(str, Enum):
@@ -248,6 +253,10 @@ class Leg:
     line: str = ""
     stops: list[Stop] = field(default_factory=list)
     reservation_required: bool = False
+    #: Délka úseku v metrech (u pěších a cyklistických přístupových úseků z Mapy.cz).
+    distance_m: int | None = None
+    #: Odkaz na trasu v Mapy.com (otevře navigaci pěšky / na kole).
+    map_link: str | None = None
 
     @property
     def duration(self) -> dt.timedelta:
@@ -333,8 +342,8 @@ class Journey:
 
     @property
     def transfers(self) -> int:
-        """Počet přestupů – pěší přesun mezi nástupišti/nádražími není další spoj."""
-        return max(0, sum(1 for leg in self.legs if leg.mode is not Mode.WALK) - 1)
+        """Počet přestupů – pěší přesun ani dojezd na kole není další spoj."""
+        return max(0, sum(1 for leg in self.legs if leg.mode not in ACCESS_MODES) - 1)
 
     @property
     def modes(self) -> set[Mode]:
@@ -440,10 +449,28 @@ class SearchQuery:
     #: Nejvýš u kolika spojů zjišťovat cenu tam, kde stojí samostatný dotaz
     #: (``None`` = kolik uzná dopravce). Nastavují dílčí dotazy travel hacků.
     price_limit: int | None = None
+    #: Způsob dopravy na nástupní zastávku: ``"none"`` (zadaná zastávka/obec),
+    #: ``"walk"`` (pěšky z adresy), ``"bike"`` (na kole z adresy).
+    origin_access: str = "none"
+    #: Způsob dopravy z výstupní zastávky do cíle: ``"none"`` / ``"walk"`` / ``"bike"``.
+    destination_access: str = "none"
+    #: Volitelné souřadnice výchozí adresy ``(lat, lon)`` (např. z našeptávače Mapy.cz).
+    origin_coords: tuple[float, float] | None = None
+    #: Volitelné souřadnice cílové adresy ``(lat, lon)``.
+    destination_coords: tuple[float, float] | None = None
+    #: Maximální doba přístupu na zastávku / ze zastávky v minutách (``None`` = výchozí).
+    max_origin_minutes: int | None = None
+    max_destination_minutes: int | None = None
+    #: Volitelný API klíč Mapy.cz pro toto hledání (jinak z prostředí / uloženého nastavení).
+    mapy_api_key: str | None = None
+
+    @property
+    def has_access(self) -> bool:
+        return self.origin_access in ("walk", "bike") or self.destination_access in ("walk", "bike")
 
     @property
     def trains_only(self) -> bool:
-        return self.modes is not None and set(self.modes) <= {Mode.TRAIN, Mode.WALK}
+        return self.modes is not None and set(self.modes) <= {Mode.TRAIN, Mode.WALK, Mode.BIKE}
 
     def __post_init__(self) -> None:
         if self.departure.tzinfo is None:

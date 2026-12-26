@@ -20,8 +20,16 @@ def _num(value: Decimal | None) -> float | None:
 
 
 def stop_to_dict(stop: Stop) -> dict[str, Any]:
-    return {"name": stop.name, "arr": _time(stop.arrival), "dep": _time(stop.departure),
-            "platform": stop.platform}
+    out: dict[str, Any] = {
+        "name": stop.name,
+        "arr": _time(stop.arrival),
+        "dep": _time(stop.departure),
+        "platform": stop.platform,
+    }
+    if stop.lat is not None and stop.lon is not None:
+        out["lat"] = round(stop.lat, 6)
+        out["lon"] = round(stop.lon, 6)
+    return out
 
 
 def leg_to_dict(leg: Leg) -> dict[str, Any]:
@@ -34,6 +42,8 @@ def leg_to_dict(leg: Leg) -> dict[str, Any]:
         "dep": _time(leg.departure),
         "arr": _time(leg.arrival),
         "reservation": leg.reservation_required,
+        "distanceM": leg.distance_m,
+        "mapLink": leg.map_link,
         "stops": [stop_to_dict(s) for s in leg.stops],
         # kraj, integrovaný systém a tarifní zóna nástupní a výstupní stanice
         "fromInfo": stations.info(leg.origin),

@@ -36,7 +36,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Sequence
 
-from . import __version__, calendar_scan, mcp_install, stations
+from . import __version__, calendar_scan, mapy, mcp_install, stations
 from .browser import playwright_available
 from .cli import DEFAULT_PROVIDERS, parse_when
 from .engine import TIMETABLE_SOURCES, SearchEngine
@@ -84,8 +84,11 @@ SERVER_INSTRUCTIONS = (
     "Pokud uživatel chce jen jízdní řád / časy odjezdů bez ceny, vždy použij "
     "rychlý nástroj `search_timetable` (nebo `search_connections` s `connections_only=true`). "
     "Pro vyhledání cen, porovnání dopravců a travel hacků (lomené jízdenky, IDS) použij "
-    "`search_connections`. Pro srovnání nejnižších cen v okolních dnech použij `price_calendar`. "
-    "Pro ověření přesného názvu zastávky nebo zón IDS použij `search_stations`. "
+    "`search_connections`. Pokud uživatel zadá konkrétní adresu (dům, ulici, náměstí) a chce "
+    "dojít pěšky nebo dojet na kole na zastávku / ze zastávky (včetně zvážení blízkých uzlů "
+    "jako okresní město), nastav nezávisle `origin_access` a `destination_access` na `'walk'` "
+    "nebo `'bike'`. Pro srovnání nejnižších cen v okolních dnech použij `price_calendar`. "
+    "Pro ověření přesného názvu zastávky, adresy nebo zón IDS použij `search_stations`. "
     "Odpověď uživateli vypiš jako přehlednou tabulku (odjezd, příjezd, doba, přestupy, čím se jede, cena, "
     "odkaz ke koupi z `deep_link`) a zvýrazni nejlevnější a nejrychlejší spoj. U spoje složeného z více "
     "jízdenek vypiš každou jízdenku z `tickets`. Ceny si program pamatuje hodinu; když je uživatel chce "
@@ -182,6 +185,22 @@ TOOLS: list[dict[str, Any]] = [
                 },
                 "enable_hacks": {"type": "boolean", "default": True,
                                  "description": "Zapnout travel hacky (lomené jízdenky, IDS, kombinace). V režimu connections_only se vypíná."},
+                "origin_access": {
+                    "type": "string", "enum": ["none", "walk", "bike"], "default": "none",
+                    "description": "Doprava z výchozí adresy na zastávku ('none' = zadána zastávka, 'walk' = pěšky, 'bike' = na kole). Při 'walk'/'bike' zkouší i blízké přestupní uzly (Mapy.cz).",
+                },
+                "destination_access": {
+                    "type": "string", "enum": ["none", "walk", "bike"], "default": "none",
+                    "description": "Doprava ze zastávky na cílovou adresu ('none' = zadána zastávka, 'walk' = pěšky, 'bike' = na kole).",
+                },
+                "max_origin_minutes": {
+                    "type": "integer", "minimum": 5, "maximum": 180,
+                    "description": "Volitelný limit minut pro cestu na nástupní zastávku/uzel.",
+                },
+                "max_destination_minutes": {
+                    "type": "integer", "minimum": 5, "maximum": 180,
+                    "description": "Volitelný limit minut pro cestu z výstupní zastávky na cílovou adresu.",
+                },
                 "include_stops": {"type": "boolean", "default": False,
                                   "description": "Přiložit všechny nácestné zastávky u každého úseku."},
             },
@@ -193,13 +212,13 @@ TOOLS: list[dict[str, Any]] = [
         "description": (
             "Rychlé vyhledání POUZE spojení (jízdního řádu) bez vyhledávání cen a bez travel hacků. "
             "Ptá se jen rychlých zdrojů jízdních řádů (IDOS, Transitous / Plánovač, ÖBB HAFAS, MHD) "
-            "a obvykle odpoví během 1–3 sekund."
+            "a obvykle odpoví během 1–3 sekund. Podporuje i adresy s `origin_access` / `destination_access`."
         ),
         "inputSchema": {
             "type": "object",
             "properties": {
-                "origin": {"type": "string", "description": "Výchozí město nebo zastávka."},
-                "destination": {"type": "string", "description": "Cílové město nebo zastávka."},
+                "origin": {"type": "string", "description": "Výchozí město, zastávka nebo adresa."},
+                "destination": {"type": "string", "description": "Cílové město, zastávka nebo adresa."},
                 "date": {"type": "string", "description": "Datum odjezdu YYYY-MM-DD nebo DD.MM.RRRR (výchozí dnes)."},
                 "time": {"type": "string", "description": "Čas odjezdu HH:MM (výchozí teď)."},
                 "trains_only": {"type": "boolean", "default": False, "description": "Pouze vlaky."},
@@ -217,6 +236,22 @@ TOOLS: list[dict[str, Any]] = [
                     "type": "array", "items": {"type": "string"},
                     "description": "Volitelný seznam konkrétních zdrojů (výchozí rychlé zdroje jízdních řádů).",
                 },
+                "origin_access": {
+                    "type": "string", "enum": ["none", "walk", "bike"], "default": "none",
+                    "description": "Doprava z výchozí adresy na zastávku ('none' | 'walk' | 'bike').",
+                },
+                "destination_access": {
+                    "type": "string", "enum": ["none", "walk", "bike"], "default": "none",
+                    "description": "Doprava ze zastávky na cílovou adresu ('none' | 'walk' | 'bike').",
+                },
+                "max_origin_minutes": {
+                    "type": "integer", "minimum": 5, "maximum": 180,
+                    "description": "Volitelný limit minut pro cestu na nástupní zastávku/uzel.",
+                },
+                "max_destination_minutes": {
+                    "type": "integer", "minimum": 5, "maximum": 180,
+                    "description": "Volitelný limit minut pro cestu z výstupní zastávky.",
+                },
                 "include_stops": {"type": "boolean", "default": False,
                                   "description": "Přiložit všechny nácestné zastávky u každého úseku."},
             },
@@ -227,14 +262,17 @@ TOOLS: list[dict[str, Any]] = [
         "name": "search_stations",
         "description": (
             "Vyhledá stanice, zastávky a města v lokální databázi (našeptávač) – vrátí přesný název, "
-            "zemi, kraj, integrovaný dopravní systém (PID, IDS JMK, IDESKA, ODIS…) a tarifní zóny."
+            "zemi, kraj, integrovaný dopravní systém (PID, IDS JMK, IDESKA, ODIS…) a tarifní zóny. "
+            "S `include_addresses: true` (při nastaveném Mapy.cz API klíči) našeptává i konkrétní adresy."
         ),
         "inputSchema": {
             "type": "object",
             "properties": {
-                "query": {"type": "string", "description": "Část názvu města nebo zastávky (např. 'brno hl', 'andel', 'wien')."},
+                "query": {"type": "string", "description": "Část názvu města, zastávky nebo adresy (např. 'brno hl', 'Domanín 87')."},
                 "limit": {"type": "integer", "minimum": 1, "maximum": 30, "default": 10,
                           "description": "Maximální počet návrhů."},
+                "include_addresses": {"type": "boolean", "default": False,
+                                      "description": "Zahrnout i adresy a místa přes Mapy.cz API."},
             },
             "required": ["query"],
         },
@@ -395,6 +433,10 @@ def _serialize_journey(journey: Journey, *, connections_only: bool, include_stop
         }
         if leg.reservation_required:
             item["reservation_required"] = True
+        if leg.distance_m is not None:
+            item["distance_m"] = leg.distance_m
+        if leg.map_link:
+            item["map_link"] = leg.map_link
         if include_stops and leg.stops:
             item["stops"] = [
                 {
@@ -488,6 +530,7 @@ def _providers_catalog() -> dict[str, Any]:
             for name in IDS_SYSTEMS
         ],
         "playwright_available": playwright_available(),
+        "mapy_configured": mapy.key_status()["configured"],
     }
 
 
@@ -527,6 +570,15 @@ async def _tool_search(args: dict[str, Any], *, force_connections_only: bool = F
     round_trip = None if connections_only else (round_trip_raw if round_trip_raw in ("day", "24h") else None)
     passengers = _build_passengers(args)
 
+    origin_access = str(args.get("origin_access") or "none").strip().lower()
+    destination_access = str(args.get("destination_access") or "none").strip().lower()
+    if origin_access not in ("none", "walk", "bike"):
+        raise ValueError("Neplatné 'origin_access' (povolené: none, walk, bike).")
+    if destination_access not in ("none", "walk", "bike"):
+        raise ValueError("Neplatné 'destination_access' (povolené: none, walk, bike).")
+    max_origin_min = int(args["max_origin_minutes"]) if args.get("max_origin_minutes") is not None else None
+    max_dest_min = int(args["max_destination_minutes"]) if args.get("max_destination_minutes") is not None else None
+
     query = SearchQuery(
         origin=origin,
         destination=destination,
@@ -538,6 +590,10 @@ async def _tool_search(args: dict[str, Any], *, force_connections_only: bool = F
         round_trip=round_trip,
         regional_only=regional_only,
         connections_only=connections_only,
+        origin_access=origin_access,
+        destination_access=destination_access,
+        max_origin_minutes=max_origin_min,
+        max_destination_minutes=max_dest_min,
     )
 
     requested_providers = args.get("providers")
@@ -652,6 +708,8 @@ async def _tool_search(args: dict[str, Any], *, force_connections_only: bool = F
             "trains_only": trains_only,
             "regional_only": regional_only,
             "round_trip": round_trip,
+            "origin_access": origin_access,
+            "destination_access": destination_access,
             "sort_by": sort_by,
         },
         "summary": summary,
@@ -664,12 +722,25 @@ async def _tool_search(args: dict[str, Any], *, force_connections_only: bool = F
     }
 
 
-def _tool_stations(args: dict[str, Any]) -> dict[str, Any]:
+async def _tool_stations(args: dict[str, Any]) -> dict[str, Any]:
     q = str(args.get("query") or "").strip()
     if not q:
         raise ValueError("Parametr 'query' je povinný.")
     limit = max(1, min(30, int(args.get("limit", 10))))
-    return {"query": q, "places": stations.suggest(q, limit)}
+    include_addresses = bool(args.get("include_addresses", False))
+    places = stations.suggest(q, limit)
+    if include_addresses and len(q) >= 2 and mapy.get_api_key():
+        client = mapy.MapyClient()
+        try:
+            addr_items = await client.suggest(q, limit=min(6, limit))
+        finally:
+            await client.aclose()
+        mapped = [pt.to_suggest_dict() for pt in addr_items]
+        if any(ch.isdigit() for ch in q) or not places:
+            places = (mapped + places)[:limit]
+        else:
+            places = (places[: max(1, limit - len(mapped))] + mapped)[:limit]
+    return {"query": q, "places": places}
 
 
 async def _tool_calendar(args: dict[str, Any]) -> dict[str, Any]:
@@ -822,7 +893,7 @@ class McpServer:
             elif name == "search_timetable":
                 data = await _tool_search(arguments, force_connections_only=True)
             elif name == "search_stations":
-                data = _tool_stations(arguments)
+                data = await _tool_stations(arguments)
             elif name == "price_calendar":
                 data = await _tool_calendar(arguments)
             elif name == "list_providers":

@@ -158,6 +158,17 @@ class SearchEngine:
         """``fresh``: přímé spoje zjistit znovu, i když je paměť zná.
         ``budget``: skončit nejpozději za tolik sekund s tím, co je (MCP klienti
         delší volání utnou); co se nestihlo, je v ``result.unfinished``."""
+        if query.has_access:
+            from . import door_to_door
+
+            return await door_to_door.search_door_to_door(
+                self,
+                query,
+                on_partial=on_partial,
+                on_progress=on_progress,
+                sort_by=sort_by,
+                enable_hacks=enable_hacks,
+            )
         started = time.monotonic()
         if not query.connections_only:
             await self.converter.load()
