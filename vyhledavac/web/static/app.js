@@ -790,9 +790,8 @@
     const total = S.meta ? S.meta.providers.length : 0;
     const ways = S.hacksOn.size + (S.regional ? 1 : 0);
     put($('#under'), `<div class="under-group" role="group" aria-label="Rychlý výběr dne a času">
-        ${quick('qdate', todayIso(), 'Dnes', curD === todayIso())}${quick('qdate', addDaysIso(1), 'Zítra', curD === addDaysIso(1))}${quick('qdate', addDaysIso(2), 'Pozítří', curD === addDaysIso(2))}${quick('qdate', weekendIso(), 'Víkend', curD === weekendIso())}
-        <span class="under-gap"></span>
-        ${quick('qtime', 'now', 'Teď', false)}${quick('qtime', '08:00', '8:00', curT === '08:00')}${quick('qtime', '14:00', '14:00', curT === '14:00')}
+        <span class="under-sub">${quick('qdate', todayIso(), 'Dnes', curD === todayIso())}${quick('qdate', addDaysIso(1), 'Zítra', curD === addDaysIso(1))}${quick('qdate', addDaysIso(2), 'Pozítří', curD === addDaysIso(2))}${quick('qdate', weekendIso(), 'Víkend', curD === weekendIso())}</span>
+        <span class="under-sub">${quick('qtime', 'now', 'Teď', false)}${quick('qtime', '08:00', '8:00', curT === '08:00')}${quick('qtime', '14:00', '14:00', curT === '14:00')}</span>
       </div>
       <div class="under-group" role="group" aria-label="Co a pro koho hledat">
         ${open('pax', `${icon('user', 16)}${esc(passengerSummary())}`)}
@@ -895,10 +894,15 @@
     const raw = [...(S.data ? S.data.problems : [])];
     const own = S.clientError ? `<div class="alert" role="alert">${icon('triangle-alert', 18)}<p>${esc(S.clientError)}</p></div>` : '';
     // „Nejezdí tam“ není chyba – patří do přehledu dopravců, ne mezi potíže.
-    const bad = raw.filter(p => p.kind !== 'not_served');
-    if (!bad.length) { put($('#problems'), own); return; }
+    // Poznámky typu `soft` (např. nalezené nástupní uzly Mapy.cz) zobrazíme klidně jako informaci, ne jako červenou chybu.
+    const soft = raw.filter(p => p.kind === 'soft');
+    const bad = raw.filter(p => p.kind !== 'not_served' && p.kind !== 'soft');
+    const softHtml = soft.length
+      ? `<div class="soft-notes">${soft.map(p => `<p class="soft-note">${icon('info', 15)}<span><strong>${esc(p.provider)}:</strong> ${esc(p.message)}</span></p>`).join('')}</div>`
+      : '';
+    if (!bad.length) { put($('#problems'), own + softHtml); return; }
     const names = [...new Set(bad.map(p => p.provider))];
-    put($('#problems'), `${own}<div class="problems"><button type="button" class="problems-head" data-act="problems" aria-expanded="${S.problemsOpen}">${icon('triangle-alert', 16)}<span>${esc(listed(names))}: ${pl(names.length, 'odpověď se nepodařila', 'odpovědi nejsou úplné', 'odpovědi nejsou úplné')}</span>${icon(S.problemsOpen ? 'chevron-up' : 'chevron-down', 16)}</button>
+    put($('#problems'), `${own}${softHtml}<div class="problems"><button type="button" class="problems-head" data-act="problems" aria-expanded="${S.problemsOpen}">${icon('triangle-alert', 16)}<span>${esc(listed(names))}: ${pl(names.length, 'odpověď se nepodařila', 'odpovědi nejsou úplné', 'odpovědi nejsou úplné')}</span>${icon(S.problemsOpen ? 'chevron-up' : 'chevron-down', 16)}</button>
       ${S.problemsOpen ? `<ul>${bad.map(p => `<li><strong>${esc(p.provider)}</strong><span>${esc(p.message)}</span>${p.canDisable && S.providersOn && S.providersOn.has(p.provider) ? `<button class="link" type="button" data-act="disable" data-key="${esc(p.provider)}">Příště se neptat</button>` : ''}</li>`).join('')}</ul>` : ''}</div>`);
   }
 
@@ -952,21 +956,56 @@
   function renderAxis(sc) {
     if (!sc) { put($('#axis'), ''); return; }
     const ticks = [];
+    let lastPct = -999;
+    const minGap = window.innerWidth < 540 ? 15 : 8;
     for (let t = sc.t0; t < sc.t1; t += sc.step) {
+      const pct = (t - sc.t0) / (sc.t1 - sc.t0) * 100;
+      if (pct - lastPct < minGap) continue;
+      lastPct = pct;
       const d = new Date(t * 60000), midnight = t % 1440 === 0;
-      ticks.push(`<span class="${midnight ? 'midnight' : ''}" style="left:${((t - sc.t0) / (sc.t1 - sc.t0) * 100).toFixed(2)}%">${midnight ? `${d.getUTCDate()}. ${d.getUTCMonth() + 1}.` : `${d.getUTCHours()}:${pad(d.getUTCMinutes())}`}</span>`);
+      const cls = [midnight ? 'midnight' : '', pct <= 2 ? 'edge-start' : (pct >= 94 ? 'edge-end' : '')].filter(Boolean).join(' ');
+      ticks.push(`<span class="${cls}" style="left:${pct.toFixed(2)}%">${midnight ? `${d.getUTCDate()}. ${d.getUTCMonth() + 1}.` : `${d.getUTCHours()}:${pad(d.getUTCMinutes())}`}</span>`);
     }
     put($('#axis'), `<div class="axis-row"><div class="axis-ticks">${ticks.join('')}</div></div>`);
   }
 
   function track(j, sc) {
-    const pos = (a, b) => { const l = sc.at(a), r = Math.min(100, sc.at(b)); return l >= 100 ? null : `left:${l.toFixed(2)}%;width:${Math.max(0.6, r - l).toFixed(2)}%`; };
-    const parts = [`<i class="thread" style="${pos(j.depM, j.arrM)}"></i>`];
-    j.legs.forEach(v => {
-      const style = pos(minutes(v.dep), minutes(v.arr));
-      if (style) parts.push(`<i class="run ${modeOf(v).group}" style="${style}"><b>${esc(shortLine(v))}</b></i>`);
-    });
-    if (sc.at(j.arrM) > 100.5) parts.push(`<i class="beyond">${icon('arrow-right', 14)}</i>`);
+    const beyond = sc.at(j.arrM) > 100.5;
+    const maxR = beyond ? (window.innerWidth < 520 ? 91.5 : 94.5) : 100;
+    const clampSpan = (a, b) => {
+      const l = Math.max(0, sc.at(a));
+      const r = Math.min(maxR, sc.at(b));
+      return l >= maxR ? null : { l, r: Math.max(l + 0.6, Math.min(maxR, r)) };
+    };
+    const threadSpan = clampSpan(j.depM, j.arrM);
+    const parts = threadSpan ? [`<i class="thread" style="left:${threadSpan.l.toFixed(2)}%;width:${Math.max(0.6, threadSpan.r - threadSpan.l).toFixed(2)}%"></i>`] : [];
+
+    // Předem spočítáme pozice úseků a hlídáme, aby se sousední pruhy nepřekrývaly
+    // (typicky krátký úsek pěšky/na kole před autobusem na 24h ose).
+    const runs = [];
+    for (const v of j.legs) {
+      const rawL = sc.at(minutes(v.dep));
+      if (rawL >= 100) continue;
+      const l = Math.max(0, Math.min(maxR - 1.2, rawL));
+      const r = Math.min(maxR, sc.at(minutes(v.arr)));
+      runs.push({ v, l, r: Math.max(l, r) });
+    }
+    let prevEnd = -1;
+    const GAP = 0.28;
+    for (let i = 0; i < runs.length; i++) {
+      const cur = runs[i];
+      const next = runs[i + 1];
+      let l = cur.l;
+      if (prevEnd >= 0 && l < prevEnd + GAP) l = prevEnd + GAP;
+      if (l >= maxR - 0.3) continue;
+      let r = Math.max(l + 0.7, cur.r);
+      if (next && next.l > l + 0.45) r = Math.min(r, next.l - GAP);
+      r = Math.min(maxR, r);
+      const w = Math.max(0.45, r - l);
+      prevEnd = l + w;
+      parts.push(`<i class="run ${modeOf(cur.v).group}" style="left:${l.toFixed(2)}%;width:${w.toFixed(2)}%"><b>${esc(shortLine(cur.v))}</b></i>`);
+    }
+    if (beyond) parts.push(`<i class="beyond">${icon('arrow-right', 14)}</i>`);
     return `<div class="track-row" aria-hidden="true" style="--step:${(sc.step / (sc.t1 - sc.t0) * 100).toFixed(3)}%">${parts.join('')}</div>`;
   }
 

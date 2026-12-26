@@ -135,9 +135,10 @@
     function fitBounds(b) {
       if (!b) return;
       const { w, h } = viewportSize();
-      const pad = 48;
-      const usableW = Math.max(80, w - pad * 2);
-      const usableH = Math.max(80, h - pad * 2);
+      const padX = Math.min(68, Math.round(w * 0.14));
+      const padY = Math.min(52, Math.round(h * 0.16));
+      const usableW = Math.max(80, w - padX * 2);
+      const usableH = Math.max(80, h - padY * 2);
       const [minLa, minLo, maxLa, maxLo] = b;
       let chosen = MAX_Z;
       for (let z = MAX_Z; z >= MIN_Z; z--) {
@@ -239,59 +240,113 @@
         }
       }
 
-      // Hlavní body: start, nástup, přestupy, výstup, cíl
-      const labelBoxes = [];
-      function placeLabel(sx, sy, text, accent) {
-        const tw = Math.min(180, text.length * 6.5 + 14);
-        const th = 20;
-        const bx = Math.max(6, Math.min(w - tw - 6, sx + 12));
-        const by = Math.max(6, Math.min(h - th - 6, sy - 10));
-        // Zabráníme překrývání štítků.
-        for (const o of labelBoxes) {
-          if (bx < o.x + o.w + 4 && bx + tw + 4 > o.x && by < o.y + o.h + 4 && by + th + 4 > o.y) return '';
-        }
-        labelBoxes.push({ x: bx, y: by, w: tw, h: th });
-        const bg = accent ? '#ec3013' : (isDark() ? 'rgba(23,22,21,0.92)' : 'rgba(255,255,255,0.94)');
-        const fg = accent ? '#ffffff' : (isDark() ? '#f3f2f2' : '#18181b');
-        const bd = accent ? '#ec3013' : (isDark() ? '#52525b' : '#d4d4d8');
-        const short = text.length > 26 ? text.slice(0, 25) + '…' : text;
-        return `<g class="rm-label" pointer-events="none">`
-          + `<rect x="${bx.toFixed(1)}" y="${by.toFixed(1)}" width="${tw.toFixed(1)}" height="${th}" rx="2" fill="${bg}" stroke="${bd}" stroke-width="1"/>`
-          + `<text x="${(bx + 7).toFixed(1)}" y="${(by + 13.5).toFixed(1)}" fill="${fg}" font-size="11" font-weight="700" font-family="system-ui, sans-serif">${esc(short)}</text></g>`;
+      // Hlavní body: start, nástup, přestupy, výstup, cíl.
+      // Nejprve spočítáme pozice všech značek a zaregistrujeme je jako překážky,
+      // aby žádný textový štítek nikdy nepřekryl značku A/B, přestup ani copyright.
+      const projected = markers.map(mk => {
+        const [sx, sy] = project(mk.lat, mk.lon, center, w, h);
+        const radius = (mk.kind === 'start' || mk.kind === 'end') ? 12 : (mk.kind === 'transfer' ? 10 : 8);
+        const prio = (mk.kind === 'start' || mk.kind === 'end') ? 0 : (mk.kind === 'transfer' ? 1 : 2);
+        return { mk, sx, sy, radius, prio };
+      });
+
+      const obstacles = [
+        // Pravý dolní roh – atribuce mapových podkladů
+        { x: Math.max(0, w - 172), y: Math.max(0, h - 26), w: 172, h: 26 },
+      ];
+      for (const p of projected) {
+        if (p.sx < -20 || p.sx > w + 20 || p.sy < -20 || p.sy > h + 20) continue;
+        obstacles.push({
+          x: p.sx - p.radius - 3,
+          y: p.sy - p.radius - 3,
+          w: (p.radius + 3) * 2,
+          h: (p.radius + 3) * 2,
+        });
       }
 
-      for (const mk of markers) {
-        const [sx, sy] = project(mk.lat, mk.lon, center, w, h);
+      function collides(x, y, bw, bh) {
+        if (x < 6 || y < 6 || x + bw > w - 6 || y + bh > h - 6) return true;
+        for (const o of obstacles) {
+          if (x < o.x + o.w + 4 && x + bw + 4 > o.x && y < o.y + o.h + 4 && y + bh + 4 > o.y) return true;
+        }
+        return false;
+      }
+
+      function placeLabel(sx, sy, radius, text, accent) {
+        if (sx < 0 || sx > w || sy < 0 || sy > h) return '';
+        const maxChars = w < 420 ? 18 : 24;
+        const short = text.length > maxChars ? text.slice(0, maxChars - 1) + '…' : text;
+        const tw = Math.min(w - 16, Math.max(44, Math.round(short.length * 6.7 + 16)));
+        const th = 21;
+        const gap = radius + 9;
+        // Zkusíme 8 směrů kolem bodu a vezmeme první, který nic nepřekrývá.
+        const candidates = [
+          [sx + gap, sy - th / 2],                 // vpravo
+          [sx - gap - tw, sy - th / 2],            // vlevo
+          [sx - tw / 2, sy - gap - th],            // nad bodem
+          [sx - tw / 2, sy + gap],                 // pod bodem
+          [sx + gap, sy - gap - th + 4],           // vpravo nahoře
+          [sx - gap - tw, sy + gap - 4],           // vlevo dole
+          [sx - gap - tw, sy - gap - th + 4],      // vlevo nahoře
+          [sx + gap, sy + gap - 4],                // vpravo dole
+        ];
+        let chosen = null;
+        for (const [cx, cy] of candidates) {
+          const bx = Math.max(6, Math.min(w - tw - 6, cx));
+          const by = Math.max(6, Math.min(h - th - 6, cy));
+          if (!collides(bx, by, tw, th)) {
+            chosen = [bx, by];
+            break;
+          }
+        }
+        if (!chosen) return '';
+        const [bx, by] = chosen;
+        obstacles.push({ x: bx, y: by, w: tw, h: th });
+        const bg = accent ? '#ec3013' : (isDark() ? 'rgba(23,22,21,0.92)' : 'rgba(255,255,255,0.95)');
+        const fg = accent ? '#ffffff' : (isDark() ? '#f3f2f2' : '#18181b');
+        const bd = accent ? '#ec3013' : (isDark() ? '#52525b' : '#c9d6cf');
+        return `<g class="rm-label" pointer-events="none">`
+          + `<rect x="${bx.toFixed(1)}" y="${by.toFixed(1)}" width="${tw.toFixed(1)}" height="${th}" rx="3" fill="${bg}" stroke="${bd}" stroke-width="1"/>`
+          + `<text x="${(bx + 8).toFixed(1)}" y="${(by + 14).toFixed(1)}" fill="${fg}" font-size="11" font-weight="700" font-family="system-ui, sans-serif">${esc(short)}</text></g>`;
+      }
+
+      // Nejdřív vykreslíme štítky (od nejdůležitějších bodů), pak značky A/B a přestupy navrch.
+      const labelParts = [];
+      for (const p of [...projected].sort((a, b) => a.prio - b.prio)) {
+        const label = p.mk.kind === 'transfer' ? `Přestup: ${p.mk.name}` : p.mk.name;
+        const svg = placeLabel(p.sx, p.sy, p.radius, label, p.mk.kind === 'transfer');
+        if (svg) labelParts.push(svg);
+      }
+
+      const pinParts = [];
+      for (const p of [...projected].sort((a, b) => b.prio - a.prio)) {
+        const { mk, sx, sy } = p;
         const tip = `${mk.name}${mk.detail ? ' · ' + mk.detail : ''}`;
         if (mk.kind === 'start' || mk.kind === 'end') {
           const isStart = mk.kind === 'start';
           const fill = isStart ? '#15803d' : '#ec3013';
           const letter = isStart ? 'A' : 'B';
-          parts.push(
+          pinParts.push(
             `<g class="rm-marker" data-tip="${esc(tip)}">`
             + `<circle cx="${sx.toFixed(1)}" cy="${sy.toFixed(1)}" r="10.5" fill="${fill}" stroke="#ffffff" stroke-width="2.5"/>`
             + `<text x="${sx.toFixed(1)}" y="${(sy + 4).toFixed(1)}" text-anchor="middle" fill="#ffffff" font-size="11" font-weight="800" font-family="system-ui, sans-serif">${letter}</text></g>`
           );
-          parts.push(placeLabel(sx, sy, mk.name, false));
         } else if (mk.kind === 'transfer') {
-          parts.push(
+          pinParts.push(
             `<g class="rm-marker" data-tip="${esc(tip)}">`
             + `<circle cx="${sx.toFixed(1)}" cy="${sy.toFixed(1)}" r="8.5" fill="#ffffff" stroke="#ec3013" stroke-width="3"/>`
             + `<circle cx="${sx.toFixed(1)}" cy="${sy.toFixed(1)}" r="3" fill="#ec3013"/></g>`
           );
-          parts.push(placeLabel(sx, sy, `Přestup: ${mk.name}`, true));
         } else {
-          // board / alight
-          parts.push(
+          pinParts.push(
             `<g class="rm-marker" data-tip="${esc(tip)}">`
             + `<circle cx="${sx.toFixed(1)}" cy="${sy.toFixed(1)}" r="6.8" fill="#ffffff" stroke="#18181b" stroke-width="2.5"/>`
             + `<circle cx="${sx.toFixed(1)}" cy="${sy.toFixed(1)}" r="2.2" fill="#18181b"/></g>`
           );
-          parts.push(placeLabel(sx, sy, mk.name, false));
         }
       }
 
-      svgEl.innerHTML = parts.join('');
+      svgEl.innerHTML = parts.join('') + labelParts.join('') + pinParts.join('');
     }
 
     function setActiveChip(key) {
@@ -395,6 +450,21 @@
         draw();
       }
     }, { passive: false });
+
+    if (container._rmCleanup) { container._rmCleanup(); container._rmCleanup = null; }
+    if (typeof ResizeObserver !== 'undefined') {
+      let lastW = 0, lastH = 0;
+      const ro = new ResizeObserver(() => {
+        const { w, h } = viewportSize();
+        if (w !== lastW || h !== lastH) {
+          lastW = w;
+          lastH = h;
+          draw();
+        }
+      });
+      ro.observe(stage);
+      container._rmCleanup = () => ro.disconnect();
+    }
 
     fitBounds(data.bounds);
     draw();
