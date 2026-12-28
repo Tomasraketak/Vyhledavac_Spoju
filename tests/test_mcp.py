@@ -61,6 +61,7 @@ async def test_tools_resources_and_prompts_listing():
         "search_stations",
         "price_calendar",
         "list_providers",
+        "european_discounts",
     }
 
     res_resp = await srv.handle_message({"jsonrpc": "2.0", "id": 2, "method": "resources/list"})

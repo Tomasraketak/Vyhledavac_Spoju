@@ -250,6 +250,14 @@ class SearchEngine:
 
             round_trip.annotate(result.journeys, query)
 
+        if not query.connections_only:
+            try:
+                from . import eu_tickets
+
+                result.offers = eu_tickets.match_offers(query, result.journeys)
+            except Exception:  # noqa: BLE001 - katalog slev nesmí shodit hledání
+                log.debug("katalog evropských slev selhal", exc_info=True)
+
         log.info(
             "hledání hotovo za %.1fs: %d spojů, %d dopravců selhalo",
             time.monotonic() - started,

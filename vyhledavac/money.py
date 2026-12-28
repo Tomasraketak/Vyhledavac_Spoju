@@ -33,6 +33,12 @@ FALLBACK_RATES: dict[str, Decimal] = {
     "SEK": Decimal("2.20"),
     "DKK": Decimal("3.39"),
     "RSD": Decimal("0.216"),
+    "BAM": Decimal("12.94"),
+    "UAH": Decimal("0.55"),
+    "MDL": Decimal("1.28"),
+    "MKD": Decimal("0.41"),
+    "TRY": Decimal("0.62"),
+    "ISK": Decimal("0.165"),
 }
 
 CACHE_NS = "fx"

@@ -332,6 +332,17 @@ class SearchSession:
                     key = f"{key}#{seen[key]}"
                 items.append(journey_to_dict(journey, key, dominated=id(journey) not in keep))
             query = self.query
+            if query.connections_only:
+                offers: list[dict[str, Any]] = []
+            elif self.final is not None:
+                offers = list(self.final.offers)
+            else:
+                try:
+                    from .. import eu_tickets
+
+                    offers = eu_tickets.match_offers(query, journeys)
+                except Exception:  # noqa: BLE001
+                    offers = []
             payload = {
                 "id": self.id,
                 "done": self.done,
@@ -346,6 +357,7 @@ class SearchSession:
                 "providers": [self.status[name] for name in self.providers],
                 "hacks": {"done": len(self.hacks_done), "total": len(self.hacks)},
                 "problems": list(self.problems),
+                "offers": offers,
                 "journeys": items,
             }
             text = json.dumps(payload, ensure_ascii=False)
@@ -468,8 +480,18 @@ class WebApp:
             "eurRate": float(rate) if rate else 25.0,
             "mapy": mapy.key_status(),
             "loadErrors": {k: str(v) for k, v in LOAD_ERRORS.items()},
+            "euTickets": self._eu_tickets_summary(),
             "version": {**version.describe(), "log": str(log_path())},
         }
+
+    @staticmethod
+    def _eu_tickets_summary() -> dict[str, Any]:
+        try:
+            from .. import eu_tickets
+
+            return eu_tickets.catalog_summary()
+        except Exception:  # noqa: BLE001
+            return {"total": 0, "countries": [], "types": []}
 
     def suggest_places(self, q: str, limit: int = 10, *, include_addresses: bool = False) -> list[dict[str, Any]]:
         """Našeptávač zastávek a obcí + volitelně adres z Mapy.cz REST API."""
@@ -860,6 +882,47 @@ class Handler(BaseHTTPRequestHandler):
             places = (self.app.suggest_places(q, limit, include_addresses=want_addr)
                       if hasattr(self.app, "suggest_places") else stations.suggest(q, limit))
             return self._json({"q": q, "places": places})
+        if path == "/api/offers":
+            from .. import eu_tickets
+
+            params = urllib.parse.parse_qs(self.path.partition("?")[2])
+            country = (params.get("country") or [""])[0][:4] or None
+            ticket_type = (params.get("type") or [""])[0][:30] or None
+            q = (params.get("q") or [""])[0][:100] or None
+            origin = (params.get("from") or [""])[0][:100] or None
+            destination = (params.get("to") or [""])[0][:100] or None
+            age_raw = (params.get("age") or [""])[0]
+            try:
+                age = max(0, min(120, int(age_raw))) if age_raw != "" else None
+            except ValueError:
+                age = None
+            try:
+                pax_n = max(1, min(9, int((params.get("passengers") or ["1"])[0])))
+            except ValueError:
+                pax_n = 1
+            try:
+                limit = max(1, min(200, int((params.get("limit") or ["60"])[0])))
+            except ValueError:
+                limit = 60
+            date_raw = (params.get("date") or [""])[0]
+            when = None
+            if date_raw:
+                try:
+                    when = dt.datetime.combine(dt.date.fromisoformat(date_raw[:10]), dt.time(12, 0), tzinfo=DEFAULT_TZ)
+                except ValueError:
+                    when = None
+            items = eu_tickets.search_catalog(
+                country=country,
+                ticket_type=ticket_type,
+                query_text=q,
+                origin=origin,
+                destination=destination,
+                age=age,
+                passengers_count=pax_n,
+                when=when,
+                limit=limit,
+            )
+            return self._json({"offers": items, "summary": eu_tickets.catalog_summary()})
         if path.startswith("/api/map-tile/"):
             parts = path.strip("/").split("/")
             if len(parts) == 5:

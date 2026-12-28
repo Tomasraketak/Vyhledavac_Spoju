@@ -94,6 +94,12 @@
     sheet: null,                  // otevřený panel: pax | sources | ways | settings
     filtersOpen: false,           // filtry na úzké obrazovce
     problemsOpen: false,
+    offersOpen: false,
+    catalogCountry: '',
+    catalogType: '',
+    catalogQuery: '',
+    catalogItems: null,
+    catalogLoading: false,
     diagOpen: false,
     trace: [],                    // průběh rozhodování (načte se až v diagnostice)
     hacksOn: new Set(store.get('hacks', ['split_ticket', 'ids_ticket', 'idos_complete', 'obb_partial', 'hub_transfer', 'cd_europe_border', 'cd_europe_beyond', 'regional_pass', 'night_train'])),
@@ -773,6 +779,7 @@
     renderCalendar();
     renderProblems();
     renderHints();
+    renderOffers();
     renderTabs(list);
     renderList(list);
     renderEmpty(list);
@@ -788,6 +795,7 @@
     const quick = (act, key, label, on) => `<button type="button" class="quick" data-act="${act}" data-key="${key}" aria-pressed="${on}">${label}</button>`;
     const open = (key, label) => `<button type="button" class="opt" data-act="sheet" data-key="${key}" aria-haspopup="dialog">${label}</button>`;
     const total = S.meta ? S.meta.providers.length : 0;
+    const totalEu = S.meta && S.meta.euTickets ? S.meta.euTickets.total : 0;
     const ways = S.hacksOn.size + (S.regional ? 1 : 0);
     put($('#under'), `<div class="under-group" role="group" aria-label="Rychlý výběr dne a času">
         <span class="under-sub">${quick('qdate', todayIso(), 'Dnes', curD === todayIso())}${quick('qdate', addDaysIso(1), 'Zítra', curD === addDaysIso(1))}${quick('qdate', addDaysIso(2), 'Pozítří', curD === addDaysIso(2))}${quick('qdate', weekendIso(), 'Víkend', curD === weekendIso())}</span>
@@ -797,6 +805,7 @@
         ${open('pax', `${icon('user', 16)}${esc(passengerSummary())}`)}
         ${open('sources', `${icon('train-front', 16)}${S.providersOn ? `${S.providersOn.size} z ${total} dopravců` : 'Dopravci'}`)}
         ${open('ways', `${icon('ticket', 16)}${S.connectionsOnly ? 'Bez cen' : `Úspory: ${ways}`}`)}
+        ${open('offers', `${icon('star', 16)}Evropské slevy${totalEu ? ` (${totalEu})` : ''}`)}
         <button type="button" class="opt" data-act="connections-only" aria-pressed="${S.connectionsOnly}" title="Rychlé hledání: jen jízdní řád, bez cen a levnějších kombinací">${icon('clock', 16)}Jen jízdní řád</button>
       </div>`);
   }
@@ -916,6 +925,61 @@
       hints.push('Změnili jste dopravu na zastávku / ze zastávky – nové hledání přepočítá trasy i blízké uzly.');
     }
     put($('#hints'), hints.map(h => `<div class="hint"><p>${h}</p><button type="button" class="btn" data-act="research">Hledat znovu</button></div>`).join(''));
+  }
+
+  // ---- evropské slevy a jízdenky pro trasu -----------------------------------
+  function offerPriceLine(o) {
+    if (o.price === 0) return '<strong class="offer-price free">Zdarma</strong>';
+    const czk = o.priceCzk != null ? money(o.priceCzk) : '';
+    const orig = o.priceLabel || '';
+    if (o.currency === 'CZK' || !czk) return `<strong class="offer-price">${esc(orig || czk)}</strong>`;
+    return `<strong class="offer-price">${esc(orig)} <small>(≈ ${esc(czk)})</small></strong>`;
+  }
+
+  function offerCard(o) {
+    const isFree = o.type === 'free_travel' || o.price === 0;
+    const saveBadge = o.paysBackNow
+      ? `<span class="offer-save">Vyplatí se už na této cestě!</span>`
+      : o.estimatedSavingCzk && o.estimatedSavingCzk >= 20
+        ? `<span class="offer-save">Odhad úspory až ${esc(money(o.estimatedSavingCzk))}</span>`
+        : '';
+    return `<article class="offer-card ${isFree ? 'is-free' : ''} ${o.paysBackNow ? 'is-hot' : ''}">
+      <div class="offer-top">
+        <span class="offer-badge ${isFree ? 'free' : ''}">${esc(o.typeLabel)}</span>
+        <span class="offer-cc">${esc(o.countryName || o.country)}</span>
+        ${offerPriceLine(o)}
+      </div>
+      <h4>${esc(o.name)}</h4>
+      <p class="offer-issuer">${esc(o.issuer)}${o.discountPercent ? ` · sleva ${o.discountPercent} %` : ''}</p>
+      ${saveBadge}
+      ${o.note ? `<p class="offer-note">${esc(o.note)}</p>` : ''}
+      ${o.url ? `<a class="offer-link" href="${esc(o.url)}" target="_blank" rel="noopener">Podrobnosti u dopravce ${icon('arrow-up-right', 13)}</a>` : ''}
+    </article>`;
+  }
+
+  function renderOffers() {
+    const box = $('#offers');
+    if (!box) return;
+    const offers = (S.data && S.data.offers) || [];
+    if (!offers.length || connectionsOnlyOn()) { put(box, ''); return; }
+    const totalEu = S.meta && S.meta.euTickets ? S.meta.euTickets.total : 0;
+    const teasers = offers.slice(0, 3).map(o => {
+      const cls = (o.type === 'free_travel' || o.price === 0) ? 'free' : (o.paysBackNow ? 'hot' : '');
+      const val = o.price === 0 ? 'Zdarma' : (o.priceLabel || '');
+      return `<span class="offer-pill ${cls}">${esc(o.name.length > 34 ? o.name.slice(0, 33) + '…' : o.name)}${val ? ` · ${esc(val)}` : ''}</span>`;
+    }).join('');
+    put(box, `<section class="offers-box" aria-label="Evropské slevy a jízdenky pro tuto trasu">
+      <div class="offers-head">
+        <button type="button" class="offers-toggle" data-act="offers-toggle" aria-expanded="${S.offersOpen}">
+          ${icon('lightbulb', 16)}
+          <span class="offers-title">Slevy a síťové jízdenky na trase (${offers.length})</span>
+          ${S.offersOpen ? '' : `<span class="offers-teasers">${teasers}</span>`}
+          ${icon(S.offersOpen ? 'chevron-up' : 'chevron-down', 16)}
+        </button>
+        <button type="button" class="link offers-all" data-act="sheet" data-key="offers">Katalog${totalEu ? ` (${totalEu})` : ''}</button>
+      </div>
+      ${S.offersOpen ? `<div class="offers-grid">${offers.map(offerCard).join('')}</div>` : ''}
+    </section>`);
   }
 
   // ---- řazení --------------------------------------------------------------------
@@ -1406,13 +1470,66 @@
   const sheet = $('#sheet');
   const SHEETS = {
     pax: ['Kdo jede', paxSheet], sources: ['Dopravci', sourcesSheet],
-    ways: ['Jak ušetřit', waysSheet], settings: ['Nastavení', settingsSheet],
+    ways: ['Jak ušetřit', waysSheet], offers: ['Evropské slevy a jízdenky', offersSheet],
+    settings: ['Nastavení', settingsSheet],
   };
 
   function renderSheet() {
     if (!S.sheet) return;
     const [title, body] = SHEETS[S.sheet];
     put($('#sheet-body'), `<header><h1 id="sheet-title">${title}</h1><button type="button" class="x" data-act="sheet-close" aria-label="Zavřít">${icon('x', 20)}</button></header>${body()}`);
+  }
+
+  let catalogSeq = 0;
+  let catalogTimer = null;
+  async function loadCatalogOffers() {
+    const seq = ++catalogSeq;
+    S.catalogLoading = true;
+    if (S.sheet === 'offers') renderSheet();
+    const qs = new URLSearchParams();
+    if (S.catalogCountry) qs.set('country', S.catalogCountry);
+    if (S.catalogType) qs.set('type', S.catalogType);
+    if (S.catalogQuery.trim()) qs.set('q', S.catalogQuery.trim());
+    if (S.pax.length === 1 && S.pax[0].age != null) qs.set('age', String(S.pax[0].age));
+    qs.set('passengers', String(S.pax.length));
+    if (fDate.value) qs.set('date', fDate.value);
+    qs.set('limit', '80');
+    try {
+      const res = await fetch(`/api/offers?${qs.toString()}`);
+      const data = await res.json();
+      if (seq !== catalogSeq) return;
+      S.catalogItems = data.offers || [];
+      if (data.summary && S.meta) S.meta.euTickets = data.summary;
+    } catch (e) {
+      if (seq !== catalogSeq) return;
+      S.catalogItems = [];
+    } finally {
+      if (seq === catalogSeq) {
+        S.catalogLoading = false;
+        if (S.sheet === 'offers') renderSheet();
+      }
+    }
+  }
+
+  function offersSheet() {
+    const meta = (S.meta && S.meta.euTickets) || { total: 0, countries: [], types: [] };
+    const countryOpts = `<option value="">Všechny země (${meta.total || 0})</option>`
+      + meta.countries.map(c => `<option value="${esc(c.code)}"${S.catalogCountry === c.code ? ' selected' : ''}>${esc(c.name)} (${c.count})</option>`).join('');
+    const typeOpts = `<option value="">Všechny typy</option>`
+      + meta.types.map(t => `<option value="${esc(t.key)}"${S.catalogType === t.key ? ' selected' : ''}>${esc(t.label)} (${t.count})</option>`).join('');
+    const items = S.catalogItems;
+    const body = S.catalogLoading && !items
+      ? `<p class="hint-text">${icon('loader-circle', 15, 'spin')} Načítám katalog evropských slev…</p>`
+      : items && items.length
+        ? `<p class="hint-text">Zobrazeno ${items.length} ${pl(items.length, 'nabídka', 'nabídky', 'nabídek')} pro ${esc(passengerSummary())}.</p><div class="offers-list">${items.map(offerCard).join('')}</div>`
+        : '<p class="hint-text">Pro zadaný filtr jsem žádnou slevu nenašel.</p>';
+    return `<p class="hint-text">Katalog evropských síťových jízdenek, slevových karet, cenových stropů a bezplatné dopravy. Vyhledávač je automaticky zohledňuje při hledání spojů.</p>
+      <div class="catalog-filters">
+        <select data-act="cat-country" aria-label="Země">${countryOpts}</select>
+        <select data-act="cat-type" aria-label="Typ slevy">${typeOpts}</select>
+        <input type="search" value="${esc(S.catalogQuery)}" placeholder="Hledat město, kartu, dopravce…" data-act="cat-q" aria-label="Hledat v katalogu slev">
+      </div>
+      ${body}`;
   }
 
   function paxSheet() {
@@ -1636,11 +1753,13 @@
       renderSheet();
       if (!sheet.open) sheet.showModal();
       sheet.scrollTop = 0;
+      if (key === 'offers') loadCatalogOffers();
       return false;
     },
     'sheet-close'() { sheet.close(); return false; },
     filters() { S.filtersOpen = !S.filtersOpen; },
     problems() { S.problemsOpen = !S.problemsOpen; },
+    'offers-toggle'() { S.offersOpen = !S.offersOpen; },
     day(key) {
       const d = new Date(dayOf(S.data.query.departure) + 'T12:00');
       d.setDate(d.getDate() + Number(key));
@@ -1818,11 +1937,36 @@
       if (el.dataset.act === 'pass-pax') e.pax = el.value === 'all' ? 'all' : Number(el.value);
       else if (el.dataset.act === 'pass-sys') e.system = el.value;
       else e.zones = el.value.slice(0, 200);
+    } else if (el.dataset.act === 'cat-country') {
+      S.catalogCountry = el.value;
+      loadCatalogOffers();
+      return;
+    } else if (el.dataset.act === 'cat-type') {
+      S.catalogType = el.value;
+      loadCatalogOffers();
+      return;
     } else if (el.name === 'cur') {
       S.cur = el.value;
     } else return;
     persistOptions();
     render();
+  });
+  document.addEventListener('input', ev => {
+    const el = ev.target;
+    if (el && el.dataset && el.dataset.act === 'cat-q') {
+      S.catalogQuery = el.value;
+      clearTimeout(catalogTimer);
+      catalogTimer = setTimeout(() => {
+        const pos = el.selectionStart;
+        loadCatalogOffers().then(() => {
+          const inp = document.querySelector('[data-act="cat-q"]');
+          if (inp && document.activeElement !== inp) {
+            inp.focus({ preventScroll: true });
+            if (pos != null) try { inp.setSelectionRange(pos, pos); } catch (e) {}
+          }
+        });
+      }, 180);
+    }
   });
 
   form.addEventListener('submit', startSearch);

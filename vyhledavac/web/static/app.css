@@ -434,3 +434,40 @@ svg.i { flex: none; display: inline-block; vertical-align: -.18em; }
   .rm-stage { block-size: 270px; }
   .rm-stage.tall { block-size: 400px; }
 }
+
+/* ---- evropské slevy a jízdenky ----------------------------------------- */
+.offers-box { margin-block-start: .85rem; background: var(--paper); border: 1px solid var(--line); border-radius: 10px; box-shadow: var(--shadow-sm); overflow: hidden; }
+.offers-head { display: flex; flex-wrap: wrap; align-items: center; gap: .45rem .8rem; padding: .55rem .9rem; }
+.offers-toggle { flex: 1 1 16rem; min-inline-size: 0; display: flex; flex-wrap: wrap; align-items: center; gap: .4rem .6rem; text-align: start; font-weight: 600; color: var(--ink); }
+.offers-toggle > svg:first-child { color: var(--train); }
+.offers-toggle > svg:last-child { margin-inline-start: auto; color: var(--muted); }
+.offers-title { font-size: .9375rem; white-space: nowrap; }
+.offers-teasers { display: flex; flex-wrap: wrap; gap: .3rem; min-inline-size: 0; }
+.offer-pill { display: inline-flex; align-items: center; font-size: .78rem; font-weight: 600; padding: .12rem .55rem; border-radius: 999px; background: var(--sunken); color: var(--ink); border: 1px solid color-mix(in srgb, var(--line) 80%, transparent); max-inline-size: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.offer-pill.free { background: color-mix(in srgb, var(--train) 16%, var(--paper)); color: var(--train); border-color: color-mix(in srgb, var(--train) 35%, transparent); }
+.offer-pill.hot { background: var(--cream); color: #163325; border-color: color-mix(in srgb, #8b7b3e 32%, transparent); }
+.offers-all { font-size: .875rem; white-space: nowrap; flex: none; }
+.offers-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 19rem), 1fr)); gap: .75rem; padding: .85rem .9rem .95rem; border-block-start: 1px solid var(--line); background: color-mix(in srgb, var(--bg) 42%, var(--paper)); }
+.offers-list { display: grid; gap: .7rem; margin-block-start: .65rem; }
+.offer-card { display: flex; flex-direction: column; gap: .3rem; background: var(--paper); border: 1px solid var(--line); border-radius: 9px; padding: .75rem .85rem; min-inline-size: 0; transition: border-color .15s; }
+.offer-card:hover { border-color: var(--train); }
+.offer-card.is-free { border-inline-start: 4px solid var(--train); }
+.offer-card.is-hot { border-inline-start: 4px solid var(--signal); }
+.offer-top { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem .45rem; }
+.offer-badge { font-size: .75rem; font-weight: 700; padding: .1rem .5rem; border-radius: 999px; background: var(--sunken); color: var(--muted); white-space: nowrap; }
+.offer-badge.free { background: var(--train); color: var(--on-train); }
+.offer-cc { font-size: .78rem; color: var(--muted); }
+.offer-price { margin-inline-start: auto; font: 700 1.2rem/1 var(--plate); color: var(--ink); white-space: nowrap; }
+.offer-price.free { color: var(--train); }
+.offer-price small { font: 500 .78rem/1 "Sofia Sans", sans-serif; color: var(--muted); }
+.offer-card h4 { margin: .1rem 0 0; font-size: .95rem; font-weight: 700; line-height: 1.3; overflow-wrap: anywhere; }
+.offer-issuer { font-size: .8125rem; color: var(--muted); }
+.offer-save { align-self: flex-start; font-size: .78rem; font-weight: 700; padding: .1rem .5rem; border-radius: 999px; background: var(--cream); color: #163325; }
+.offer-note { font-size: .8125rem; color: var(--muted); line-height: 1.42; overflow-wrap: anywhere; }
+.offer-link { margin-block-start: auto; padding-block-start: .25rem; display: inline-flex; align-items: center; gap: .2rem; font-size: .8125rem; font-weight: 600; color: var(--train); text-decoration: underline; text-underline-offset: .18em; align-self: flex-start; }
+.catalog-filters { display: grid; grid-template-columns: 1fr 1fr; gap: .5rem; margin-block: .65rem .4rem; }
+.catalog-filters input { grid-column: 1 / -1; inline-size: 100%; }
+.catalog-filters select { inline-size: 100%; min-inline-size: 0; }
+@media (width < 32rem) {
+  .catalog-filters { grid-template-columns: 1fr; }
+}

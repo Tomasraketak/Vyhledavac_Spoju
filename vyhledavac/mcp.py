@@ -36,7 +36,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Sequence
 
-from . import __version__, calendar_scan, mapy, mcp_install, stations
+from . import __version__, calendar_scan, eu_tickets, mapy, mcp_install, stations
 from .browser import playwright_available
 from .cli import DEFAULT_PROVIDERS, parse_when
 from .engine import TIMETABLE_SOURCES, SearchEngine
@@ -314,6 +314,37 @@ TOOLS: list[dict[str, Any]] = [
             "properties": {},
         },
     },
+    {
+        "name": "european_discounts",
+        "description": (
+            "Vyhledá v katalogu více než 600 evropských slev, síťových a regionálních jízdenek, "
+            "přeshraničních jízdenek, skupinových/rodinných tarifů, bezplatné dopravy a slevových karet "
+            "napříč 31 evropskými zeměmi. Lze filtrovat podle země (ISO kód, např. DE, CZ, AT, CH, PL), "
+            "typu jízdenky, textu, trasy (origin/destination), věku cestujícího a data cesty."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "country": {"type": "string", "description": "ISO kód země (např. DE, CZ, AT, CH, PL, ES, GB, HU…)."},
+                "type": {
+                    "type": "string",
+                    "description": (
+                        "Typ jízdenky/slevy: day_network, hours_network, cross_border, fixed_fare, "
+                        "group, family, weekend, discount_card, free_travel, multi_day, week, price_cap, subscription."
+                    ),
+                },
+                "query": {"type": "string", "description": "Fulltextové hledání (název, region, dopravce, např. 'Halbtax', 'Bayern')."},
+                "origin": {"type": "string", "description": "Volitelné výchozí město pro vyhodnocení pokrytí trasy."},
+                "destination": {"type": "string", "description": "Volitelné cílové město pro vyhodnocení pokrytí trasy."},
+                "age": {"type": "integer", "minimum": 0, "maximum": 120, "description": "Věk cestujícího (filtruje věkově omezené slevy)."},
+                "passengers": {"type": "integer", "minimum": 1, "maximum": 9, "default": 1,
+                               "description": "Počet cestujících pro výpočet skupinové ceny."},
+                "date": {"type": "string", "description": "Datum cesty YYYY-MM-DD nebo DD.MM.RRRR (zohlední plánované změny cen)."},
+                "limit": {"type": "integer", "minimum": 1, "maximum": 100, "default": 25,
+                          "description": "Maximální počet vrácených položek."},
+            },
+        },
+    },
 ]
 
 RESOURCES: list[dict[str, Any]] = [
@@ -531,6 +562,7 @@ def _providers_catalog() -> dict[str, Any]:
         ],
         "playwright_available": playwright_available(),
         "mapy_configured": mapy.key_status()["configured"],
+        "european_discounts_catalog": eu_tickets.catalog_summary(),
     }
 
 
@@ -717,6 +749,7 @@ async def _tool_search(args: dict[str, Any], *, force_connections_only: bool = F
             _serialize_journey(j, connections_only=connections_only, include_stops=include_stops)
             for j in _pick(result, limit)
         ],
+        **({"offers": result.offers[:10]} if not connections_only and result.offers else {}),
         "warnings": warnings,
         "failed_providers": failed,
     }
@@ -779,6 +812,51 @@ async def _tool_calendar(args: dict[str, Any]) -> dict[str, Any]:
         "cheapest_day": best.to_dict() if best is not None else None,
         "savings_vs_selected_czk": saving,
         "days": [d.to_dict() for d in days],
+    }
+
+
+def _tool_european_discounts(args: dict[str, Any]) -> dict[str, Any]:
+    country = str(args.get("country") or "").strip().upper() or None
+    ticket_type = str(args.get("type") or "").strip().lower() or None
+    query_text = str(args.get("query") or "").strip() or None
+    origin = str(args.get("origin") or "").strip() or None
+    destination = str(args.get("destination") or "").strip() or None
+    age_raw = args.get("age")
+    age = int(age_raw) if age_raw is not None else None
+    if age is not None and not 0 <= age <= 120:
+        raise ValueError("Věk musí být mezi 0 a 120.")
+    passengers = max(1, min(9, int(args.get("passengers") or 1)))
+    date_raw = str(args.get("date") or "").strip() or None
+    when = _parse_departure(date_raw, "10:00") if date_raw else None
+    limit = max(1, min(100, int(args.get("limit") or 25)))
+    items = eu_tickets.search_catalog(
+        country=country,
+        ticket_type=ticket_type,
+        query_text=query_text,
+        origin=origin,
+        destination=destination,
+        age=age,
+        passengers_count=passengers,
+        when=when,
+        limit=limit,
+    )
+    summary = eu_tickets.catalog_summary()
+    return {
+        "total_in_catalog": summary["total"],
+        "returned": len(items),
+        "filters": {
+            "country": country,
+            "type": ticket_type,
+            "query": query_text,
+            "origin": origin,
+            "destination": destination,
+            "age": age,
+            "passengers": passengers,
+            "date": date_raw,
+        },
+        "items": items,
+        "countries": summary["countries"],
+        "types": summary["types"],
     }
 
 
@@ -898,6 +976,8 @@ class McpServer:
                 data = await _tool_calendar(arguments)
             elif name == "list_providers":
                 data = _providers_catalog()
+            elif name == "european_discounts":
+                data = _tool_european_discounts(arguments)
             else:  # pragma: no cover
                 return self._error(req_id, -32602, f"Unknown tool: {name}")
         except ValueError as exc:

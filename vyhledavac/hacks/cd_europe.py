@@ -268,8 +268,8 @@ async def _until_border_train(client, candidate: Journey, destination: str) -> J
 @HACKS.register()
 class RegionalPassHack(TravelHack):
     name = "regional_pass"
-    label = ("Síťové jízdenky: celodenní a skupinová víkendová ČD, Einfach-Raus, Bayern-Ticket, "
-             "Quer-durchs-Land, rakouské, polské a maďarské – i za hranici s jízdenkou ČD")
+    label = ("Síťové a evropské jízdenky (600+ z 31 zemí): krajské, víkendové, skupinové, "
+             "přeshraniční, cenové stropy a bezplatná doprava – i za hranici s jízdenkou ČD")
     default_min_saving_pct = 5.0
 
     #: Nejvýš tolik různých vstupních stanic se ptáme ČD (prohlížeč).
@@ -339,7 +339,7 @@ class RegionalPassHack(TravelHack):
 
     def _inside(self, query: SearchQuery, journeys: Sequence[Journey],
                 baseline: Decimal | None) -> list[Journey]:
-        """Cesta celá uvnitř oblasti síťové jízdenky – místo jízdenky ÖBB koupit tu."""
+        """Cesta celá uvnitř oblasti síťové jízdenky – místo jízdenky dopravce koupit tu."""
         found: list[Journey] = []
         for pass_ in geo.PASSES:
             if not pass_.covers(query.origin) or not pass_.covers(query.destination):
@@ -367,6 +367,9 @@ class RegionalPassHack(TravelHack):
                 merged = combine(pass_.name, [ticket], notes=[note, self._warning(pass_)])
                 if merged is not None:
                     found.append(merged)
+        from .. import eu_tickets
+
+        found.extend(eu_tickets.priced_alternatives(query, journeys, baseline, is_worth_it=self.is_worth_it))
         return found
 
     @staticmethod

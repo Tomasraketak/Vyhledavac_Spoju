@@ -72,6 +72,11 @@ def _network_ticket(query: SearchQuery, rides: Sequence[Leg], minutes: float) ->
             best = Journey(provider=pass_.name, legs=list(rides), fare_status=FareStatus.PRICED,
                            fares=[Fare(amount=price, currency=pass_.currency, amount_czk=czk,
                                        label=pass_.name)], deep_link=pass_.url)
+    from . import eu_tickets
+
+    eu_best = eu_tickets.best_round_trip_ticket(query, rides, minutes)
+    if eu_best is not None and (best is None or eu_best.price < best.price):
+        best = eu_best
     return best
 
 

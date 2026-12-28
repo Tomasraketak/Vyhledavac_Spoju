@@ -35,6 +35,7 @@ def build_parser() -> argparse.ArgumentParser:
             "  python -m vyhledavac Praha Vídeň --hacks split_ticket --max-price 800\n"
             "  python -m vyhledavac Praha Vídeň --date 01.10.2026 --flex\n"
             "  python -m vyhledavac \"Domanín 87\" \"Telč, náměstí\" --na-zastavku bike --ze-zastavky walk\n"
+            "  python -m vyhledavac --slevy DE\n"
         ),
     )
     parser.add_argument("origin", nargs="?", help="odkud")
@@ -72,6 +73,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--json", action="store_true", help="výstup ve formátu JSON")
     parser.add_argument("--list-providers", action="store_true",
                         help="vypsat dostupné dopravce, filtry a hacky")
+    parser.add_argument("--slevy", "--eu-discounts", dest="eu_discounts",
+                        nargs="?", const="", default=None, metavar="ZEMĚ/TEXT",
+                        help="vyhledat v katalogu evropských jízdenek a slev (např. --slevy DE nebo --slevy Halbtax)")
     parser.add_argument("-v", "--verbose", action="count", default=0,
                         help="podrobnější log (-vv pro ladění)")
     parser.add_argument("--trains", action="store_true",
@@ -194,6 +198,77 @@ def print_listing() -> None:
         print(f"  {name:<20} {getattr(cls, 'label', '')}")
 
 
+def print_eu_discounts(args: argparse.Namespace) -> None:
+    """Vypíše evropské jízdenky a slevy z katalogu (pro ``--slevy``)."""
+    import json
+    from . import eu_tickets
+
+    raw = (getattr(args, "eu_discounts", "") or "").strip()
+    summary = eu_tickets.catalog_summary()
+    country_codes = {c["code"] for c in summary["countries"]}
+    country = raw.upper() if len(raw) == 2 and raw.upper() in country_codes else None
+    query_text = None if country else (raw or None)
+    when = parse_when(args.date, args.time) if (args.date or args.time) else None
+    items = eu_tickets.search_catalog(
+        country=country,
+        query_text=query_text,
+        origin=args.origin or None,
+        destination=args.destination or None,
+        age=args.age if args.age != 26 else None,
+        when=when,
+        limit=max(1, min(200, args.limit)),
+    )
+    if args.json:
+        print(json.dumps({"summary": summary, "items": items}, ensure_ascii=False, indent=2))
+        return
+
+    header = f"EVROPSKÉ JÍZDENKY A SLEVY ({len(items)} z {summary['total']})"
+    if country:
+        header += f" – {country}"
+    elif query_text:
+        header += f" – „{query_text}“"
+    print(header)
+    if not raw and not args.origin:
+        top = ", ".join(f"{c['code']} ({c['count']})" for c in summary["countries"][:12])
+        print(f"Země: {top} … (použijte např. --slevy DE, --slevy CZ nebo --slevy Halbtax)")
+    print("─" * min(78, max(len(header), 40)))
+    if not items:
+        print("Žádná sleva ani jízdenka neodpovídá filtru.")
+        return
+    for it in items:
+        price = it["priceLabel"]
+        if it.get("priceCzk") is not None and it.get("currency") != "CZK" and it.get("price") not in (None, 0):
+            price += f" (≈ {int(round(it['priceCzk']))} Kč)"
+        print(f"  [{it['country']}] {it['name']} — {price}  ({it['typeLabel']})")
+        if it.get("note"):
+            print(f"       {it['note']}")
+        if it.get("url"):
+            print(f"       {it['url']}")
+
+
+def _print_offers(result: SearchResult, limit: int = 5) -> None:
+    if not result.offers or result.query.connections_only:
+        return
+    print("\nEVROPSKÉ SLEVY A JÍZDENKY PRO TUTO TRASU")
+    for it in result.offers[:limit]:
+        price = it["priceLabel"]
+        if it.get("priceCzk") is not None and it.get("currency") != "CZK" and it.get("price") not in (None, 0):
+            price += f" (≈ {int(round(it['priceCzk']))} Kč)"
+        extra: list[str] = []
+        if it.get("paysBackNow"):
+            extra.append("vyplatí se už na této cestě")
+        elif it.get("estimatedSavingCzk") and it["estimatedSavingCzk"] > 0:
+            extra.append(f"možná úspora ≈ {int(round(it['estimatedSavingCzk']))} Kč")
+        tag = f"  [{', '.join(extra)}]" if extra else ""
+        print(f"  • [{it['country']}] {it['name']} — {price} ({it['typeLabel']}){tag}")
+        if it.get("note"):
+            print(f"      {it['note']}")
+        if it.get("url"):
+            print(f"      {it['url']}")
+    if len(result.offers) > limit:
+        print(f"  … a dalších {len(result.offers) - limit} možností (zkuste --slevy).")
+
+
 def render(result: SearchResult, as_json: bool) -> None:
     connections_only = result.query.connections_only
     if as_json:
@@ -270,6 +345,7 @@ def render(result: SearchResult, as_json: bool) -> None:
                   f"Nejrychlejší: {f.departure:%H:%M}–{f.arrival:%H:%M} ({hours}h{minutes:02d}m, {f.provider})")
     else:
         _print_price_summary(result)
+        _print_offers(result)
 
     noted = [r for r in result.provider_results if r.notes and not r.error]
     if noted:
@@ -462,6 +538,10 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     if args.list_providers:
         print_listing()
+        return 0
+
+    if args.eu_discounts is not None:
+        print_eu_discounts(args)
         return 0
 
     if not args.origin or not args.destination:
