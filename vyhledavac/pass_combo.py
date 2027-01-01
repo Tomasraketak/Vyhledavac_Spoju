@@ -10,6 +10,7 @@ u dopravců.
 
 from __future__ import annotations
 
+import asyncio
 import copy
 import datetime as dt
 import logging
@@ -230,12 +231,23 @@ def _gap_cost(route: Route, a: Node, b: Node, payers: int) -> float:
     return (20.0 + minutes * rate) * max(1, payers)
 
 
+def _inner_ends(route: Route, run: Run, sold: set[Node]) -> list[Node]:
+    """První a poslední skutečná stanice kusu – odtud a sem jde koupit běžná jízdenka."""
+    inside = [n for n in route.nodes if run.start <= n <= run.end and n in sold
+              and run.ticket.covers(route.name(n))]
+    return [inside[0], inside[-1]] if inside else []
+
+
 def best_plan(route: Route, found: Sequence[Run], payers: int, *, gaps: bool) -> list[Edge] | None:
     """Nejlevnější pokrytí celého spoje jízdenkami (``gaps``: i s kusy za běžné jízdné)."""
+    from .hacks.split_ticket import is_ticketable
+
     first: Node = (0, 0)
     last: Node = (len(route.rides) - 1, len(route.stops[-1]) - 1)
+    sold = {n for n in route.nodes if is_ticketable(route.name(n))}     # státní hranice není stanice
     keys = sorted({first, last, *(n for n in route.nodes if route.is_end(n)),
-                   *(n for r in found for n in (r.start, r.end))})
+                   *(n for r in found for n in (r.start, r.end)),
+                   *(n for r in found for n in _inner_ends(route, r, sold))})
     banned: set[tuple[int, Node, Node]] = set()
     for _ in range(25):
         best: dict[Node, tuple[float, Edge | None, Node | None]] = {first: (0.0, None, None)}
@@ -258,9 +270,9 @@ def best_plan(route: Route, found: Sequence[Run], payers: int, *, gaps: bool) ->
                     if a < b <= r.end and r.ticket.covers(route.name(b)) \
                             and (id(r.ticket), a, b) not in banned:
                         relax(a, b, float(r.ticket.czk) + _PER_TICKET, Edge(a, b, float(r.ticket.czk), r.ticket))
-            if gaps:
+            if gaps and a in sold:
                 for b in keys:
-                    if a < b and b[1] > 0:
+                    if a < b and b[1] > 0 and b in sold:
                         cost = _gap_cost(route, a, b, payers)
                         relax(a, b, cost, Edge(a, b, cost))
         if last not in best:
@@ -293,7 +305,7 @@ def _fits(before: Journey | None, gap: Journey, after: Journey | None) -> bool:
 
 
 async def find(query: SearchQuery, journeys: Sequence[Journey], candidates: Sequence[Journey],
-               search, accept) -> list[Journey]:
+               search, accept, publish=None) -> list[Journey]:
     """Kombinace síťových jízdenek pro ``candidates``.
 
     ``accept(total, journey)`` rozhoduje, jestli se cena vyplatí; ``journeys`` jsou
@@ -331,24 +343,32 @@ async def find(query: SearchQuery, journeys: Sequence[Journey], candidates: Sequ
 
     out = []
     for route, plan in whole:
-        out.append(await _build(query, route, plan, {}, accept))
+        out.append(_build(query, route, plan, {}, accept))
+    if publish is not None:
+        publish([j for j in out if j is not None])
+    # přednost mají spoje v den hledání před těmi, co odjíždějí až zítra
     partial.sort(key=lambda p: p[0])
-    offers: dict[tuple, list[Journey]] = {}
-    for _, route, plan in partial[:MAX_GAP_PLANS]:
-        for edge in plan:
-            if edge.ticket is not None:
-                continue
-            key = _gap_key(route, edge)
-            if key in offers:
-                continue
-            offers[key] = []
-            slice_ = route.cut(edge.start, edge.end)
-            estimate = await de_regional.regional_journey(slice_, query.passengers, get_converter())
-            if estimate is not None and estimate.price is not None:
-                offers[key].append(estimate)
-            if sum(1 for k in offers) <= MAX_GAPS:
-                offers[key] += await _ask(query, route, edge, search)
-        out.append(await _build(query, route, plan, offers, accept))
+    today = [p for p in partial if p[1].journey.departure - query.departure <= dt.timedelta(hours=20)]
+    partial = (today or partial)[:MAX_GAP_PLANS]
+    gaps = {_gap_key(route, edge): (route, edge) for _, route, plan in partial for edge in plan if edge.ticket is None}
+
+    async def price(n: int, route: Route, edge: Edge) -> list[Journey]:
+        estimate = await de_regional.regional_journey(
+            route.cut(edge.start, edge.end), query.passengers, get_converter())
+        found = [estimate] if estimate is not None and estimate.price is not None else []
+        return found + (await _ask(query, route, edge, search) if n < MAX_GAPS else [])
+
+    tasks = {key: asyncio.create_task(price(n, *gap)) for n, (key, gap) in enumerate(gaps.items())}
+    try:
+        for _, route, plan in partial:
+            keys = [_gap_key(route, edge) for edge in plan if edge.ticket is None]
+            offers = {key: await tasks[key] for key in keys}
+            out.append(_build(query, route, plan, offers, accept))
+            if out[-1] is not None and publish is not None:    # hotové ukázat hned, čas může vypršet
+                publish([j for j in out if j is not None])
+    finally:
+        for task in tasks.values():
+            task.cancel()
     return [j for j in out if j is not None]
 
 
@@ -376,7 +396,7 @@ async def _ask(query: SearchQuery, route: Route, edge: Edge, search) -> list[Jou
     return [j for j in found if j.price is not None and j.legs and not j.is_hack]
 
 
-async def _build(query: SearchQuery, route: Route, plan: Sequence[Edge], offers: dict, accept) -> Journey | None:
+def _build(query: SearchQuery, route: Route, plan: Sequence[Edge], offers: dict, accept) -> Journey | None:
     parts: list[Journey | None] = []
     bought: dict[int, dt.datetime] = {}                       # jízdenka -> odkdy platí
     used: list[Ticket] = []

@@ -287,10 +287,12 @@ class RegionalPassHack(TravelHack):
         regional = await self._regional_only(query, journeys, search)
         if regional:
             found += self._inside(query, regional, baseline, compare=journeys)
+            self.publish(_best_per_departure(found))
         if not {geo.country_of(query.origin), geo.country_of(query.destination)} <= {"CZ"}:
             found += await pass_combo.find(
                 query, journeys, [*journeys, *regional], search,
-                lambda total, journey: self._pays_off(total, journey, journeys, baseline))
+                lambda total, journey: self._pays_off(total, journey, journeys, baseline),
+                publish=lambda combos: self.publish(_best_per_departure([*found, *combos])))
         if geo.country_of(query.origin) == "CZ":
             found += await self._from_czechia(query, journeys, search, baseline)
         return _best_per_departure(found)
