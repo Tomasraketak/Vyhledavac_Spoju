@@ -133,3 +133,47 @@ async def test_regional_route_beats_expensive_fast_train():
 
     found = await RegionalPassHack().find(query, [ice, bus], search)
     assert any(j.provider.startswith("Sachsen-") and j.departure == at(10) for j in found)
+
+
+# ---- chyby, které odhalilo 20 náhodných tras ---------------------------------------------
+class _NoCache:
+    def get(self, *a): return None
+    def set(self, *a, **k): pass
+
+
+@pytest.mark.asyncio
+async def test_regiojet_detail_price_for_all_passengers():
+    """Detail spoje bez tarifů vrací cenu jednoho dospělého (4 osoby za 249 Kč)."""
+    from vyhledavac.providers.regiojet import RegioJetProvider
+
+    asked = []
+
+    class Client:
+        async def get_json(self, url, params=None, **kw):
+            asked.append(list(params))
+            return {"priceClasses": []}
+
+    provider = RegioJetProvider.__new__(RegioJetProvider)
+    provider._client, provider.cache = Client(), _NoCache()
+    provider._headers = lambda: {}
+    await provider._fetch_details([{"id": 1, "departureStationId": 2, "arrivalStationId": 3}], ["REGULAR"] * 4)
+    assert asked[0].count(("tariffs", "REGULAR")) == 4
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("name, found, expected", [
+    ("Wiener Neustadt", [("Wr.Neustadt", 21032), ("Wr.Neustadt Wiener Straße/Stadionstraße", 30)], "Wr.Neustadt"),
+    ("Klagenfurt am Wörthersee", [("Klagenfurt", 17000), ("Klagenfurt Hbf", 16000)], "Klagenfurt"),
+])
+async def test_hafas_prefers_main_station(name, found, expected):
+    from vyhledavac.providers._hafas import HafasClient
+
+    client = HafasClient.__new__(HafasClient)
+    client.cache, client.provider = None, "ÖBB"
+
+    async def call(method, body):
+        assert body["input"]["loc"]["name"] in ("Wiener Neustadt?", "Klagenfurt?")
+        return {"match": {"locL": [{"name": n, "wt": w} for n, w in found]}}
+
+    client.call = call
+    assert (await client.find_location(name))["name"] == expected

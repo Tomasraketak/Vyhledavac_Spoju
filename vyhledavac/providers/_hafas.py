@@ -121,7 +121,7 @@ class HafasClient:
         """Najde stanici podle názvu, výsledek se cachuje. ``near_km`` = nejvýš tak
         daleko od města smí být (jinak běžná hranice ``stations.NEAR_KM``); ``town`` = město, od kterého
         se vzdálenost měří, když se jmenuje jinak než ``name``."""
-        key = f"hafas:loc:{name.lower()}" + (f":{near_km:.0f}" if near_km else "")
+        key = f"hafas:loc2:{name.lower()}" + (f":{near_km:.0f}" if near_km else "")
         if self.cache is not None:
             cached = self.cache.get(self.provider, key)
             if cached:
@@ -129,14 +129,14 @@ class HafasClient:
 
         res = await self.call(
             "LocMatch",
-            {"input": {"loc": {"type": "S", "name": f"{name}?"}, "maxLoc": 8, "field": "S"}},
+            {"input": {"loc": {"type": "S", "name": f"{_short_town(name)}?"}, "maxLoc": 8, "field": "S"}},
         )
         locations = ((res.get("match") or {}).get("locL")) or []
         if not locations:
             raise StationNotFoundError(self.provider, f"stanice {name!r} nenalezena")
 
         from .. import stations
-        from ..normalize import best_match
+        from ..normalize import best_match, normalize
 
         # stanice stovky km od zadaného města nebereme („Brasov“ ≠ „Braunau/Inn …“)
         locations = [loc for loc in locations
@@ -146,6 +146,11 @@ class HafasClient:
         names = [str(loc.get("name", "")) for loc in locations]
         idx = best_match(name, names, threshold=0.3)
         chosen = locations[idx if idx is not None else 0]
+        # „Wiener Neustadt“ není zastávka „Wr.Neustadt Wiener Straße“ – když jméno nesedí přesně,
+        # má přednost výrazně důležitější stanice, kterou HAFAS řadí první
+        if normalize(str(chosen.get("name", ""))) != normalize(name) \
+                and (locations[0].get("wt") or 0) > 10 * (chosen.get("wt") or 0):
+            chosen = locations[0]
         if self.cache is not None:
             self.cache.set(self.provider, key, chosen, ttl=30 * 24 * 3600)
         return chosen
@@ -330,6 +335,11 @@ def _parse_stops(raw_stops, base_date: dt.date, locations, tz) -> list[Stop]:
             )
         )
     return stops
+
+
+def _short_town(name: str) -> str:
+    """„Klagenfurt am Wörthersee“ HAFAS nezná (nabízí hotel u jezera) – stačí „Klagenfurt“."""
+    return re.sub(r"\s+am W(?:ö|oe?)rthersee$", "", name, flags=re.I)
 
 
 def _loc_name(locations: list[dict[str, Any]], index: Any) -> str:

@@ -432,6 +432,9 @@ class OebbShop:
 
     async def station(self, name: str) -> dict[str, Any]:
         from ..normalize import best_match, normalize
+        from ._hafas import _short_town
+
+        name = _short_town(name)
 
         key = f"oebb-shop:station:{normalize(name)}"
         if self.cache is not None:

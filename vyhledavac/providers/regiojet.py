@@ -200,7 +200,7 @@ class RegioJetProvider(HttpProvider):
             detail_budget = min(detail_budget, query.price_limit)
         # ceny známe hned, zastávky se doplní – uživatel nečeká na detaily
         self.publish([j for j in (self._to_journey(r, query, None) for r in in_window) if j is not None])
-        details = await self._fetch_details(in_window[:detail_budget])
+        details = await self._fetch_details(in_window[:detail_budget], [self._tariff(p) for p in query.passengers])
 
         journeys: list[Journey] = []
         for route in routes:
@@ -209,11 +209,13 @@ class RegioJetProvider(HttpProvider):
                 journeys.append(journey)
         return journeys
 
-    async def _fetch_details(self, routes: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    async def _fetch_details(self, routes: list[dict[str, Any]],
+                             tariffs: list[str]) -> dict[str, dict[str, Any]]:
         """Stáhne detaily spojů paralelně; chyby jednotlivých detailů ignoruje.
 
         Endpoint vyžaduje i ID nástupní a výstupní stanice – bez nich vrací
         HTTP 400. Detail přináší cenové třídy a členění na úseky (přestupy).
+        Bez ``tariffs`` by ceny tříd platily jen pro jednoho dospělého.
         """
         if not routes:
             return {}
@@ -224,14 +226,15 @@ class RegioJetProvider(HttpProvider):
             to_station = route.get("arrivalStationId")
             if from_station is None or to_station is None:
                 return rid, None
-            key = f"route:{rid}:{from_station}:{to_station}"
+            key = f"route:{rid}:{from_station}:{to_station}:{','.join(tariffs)}"
             cached = self.cache.get(self.name, key)
             if cached:
                 return rid, cached
             try:
                 data = await self.client.get_json(
                     f"{API}/routes/{rid}/simple",
-                    params={"fromStationId": from_station, "toStationId": to_station},
+                    params=[("fromStationId", from_station), ("toStationId", to_station),
+                            *(("tariffs", t) for t in tariffs)],
                     headers=self._headers(),
                     referer=self.referer,
                 )
