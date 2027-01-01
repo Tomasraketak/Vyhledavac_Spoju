@@ -111,6 +111,9 @@ def _journey_with_carrier(*, provider: str, origin: str, destination: str, dep: 
 async def test_regional_pass_hack_prices_new_eu_tickets():
     hack = RegionalPassHack()
 
+    async def search(q, allow_browser=False, only=None):
+        return []
+
     # 1. Hessenticket pro regionální vlak Frankfurt (Main) -> Kassel (v sobotu)
     sat = dt.datetime(2026, 10, 10, 10, 0, tzinfo=DEFAULT_TZ)
     j_hessen = _journey_with_carrier(
@@ -122,7 +125,7 @@ async def test_regional_pass_hack_prices_new_eu_tickets():
         origin="Frankfurt (Main) Hbf", destination="Kassel Hbf",
         departure=sat, passengers=(Passenger(age=30), Passenger(age=30)),
     )
-    found = await hack.find(q_hessen, [j_hessen], {})
+    found = await hack.find(q_hessen, [j_hessen], search)
     assert any("Hessenticket" in j.provider for j in found)
 
     # 2. Maďarsko zdarma pro seniora 65+: Budapest -> Szeged = 0 Kč
@@ -135,7 +138,7 @@ async def test_regional_pass_hack_prices_new_eu_tickets():
         origin="Budapest-Nyugati", destination="Szeged",
         departure=sat, passengers=(Passenger(age=68),),
     )
-    found_hu = await hack.find(q_hu, [j_hu], {})
+    found_hu = await hack.find(q_hu, [j_hu], search)
     free_hu = [j for j in found_hu if j.price == Decimal("0")]
     assert free_hu, "Senior 65+ v Maďarsku by měl dostat 0 Kč variantu"
 
@@ -150,8 +153,9 @@ async def test_regional_pass_hack_prices_new_eu_tickets():
         origin="Kraków Główny", destination="Zakopane",
         departure=wed, passengers=(Passenger(age=30),),
     )
-    found_pl = await hack.find(q_pl, [j_pl], {})
-    assert any("Małopolski" in j.provider for j in found_pl)
+    found_pl = await hack.find(q_pl, [j_pl], search)
+    # levnější je Wspólny Bilet Samorządowy (59 zł) než Małopolski Bilet Zintegrowany (65 zł)
+    assert [j.provider for j in found_pl] == ["Wspólny Bilet Samorządowy (WBS)"]
 
 
 def test_round_trip_uses_eu_catalog_ticket():

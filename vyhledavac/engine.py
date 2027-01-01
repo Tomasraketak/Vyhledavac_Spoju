@@ -490,8 +490,9 @@ class SearchEngine:
             # jízdní řád bez ceny je pro výpočet úspory k ničemu. Zároveň
             # vynecháme ty, co potřebují prohlížeč: hacků je hodně a každý
             # start prohlížeče by trval déle než celé hledání.
-            skipped = (self._skipped | self._leg_blocked
-                       | {n for n, count in self._leg_unpriced.items() if count >= UNPRICED_LIMIT})
+            skipped = self._skipped | self._leg_blocked
+            if not query.regional_only:      # u regionálních tras jde o spoje, ceny dodá síťová jízdenka
+                skipped |= {n for n, count in self._leg_unpriced.items() if count >= UNPRICED_LIMIT}
             sellers = [
                 p for p in [*self.providers, *self._helpers_for(only, allow_browser)]
                 if p.provides_prices and p.name not in skipped
@@ -511,7 +512,8 @@ class SearchEngine:
                           + (" – na další úseky se ho už neptám" if r.blocked else ""))
                 if r.blocked:
                     self._leg_blocked.add(r.provider)
-                self._note_prices(r)
+                if not query.regional_only:
+                    self._note_prices(r)
             journeys = [j for r in results for j in r.journeys]
             self._leg_cache[key] = journeys
             return journeys

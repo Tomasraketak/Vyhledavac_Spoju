@@ -152,7 +152,8 @@ async def test_regional_pass_needs_regional_trains_after_border():
                       arr=at(13, 0, 20), price=1500, line="EC 360")
 
     async def search(q, allow_browser=False, only=None):
-        raise AssertionError("EC v Německu – na ČD se ani nemá ptát")
+        assert only == ["ÖBB"] and q.regional_only, "EC v Německu – na ČD se ani nemá ptát"
+        return []
 
     assert await RegionalPassHack().find(query, [ec], search) == []
 

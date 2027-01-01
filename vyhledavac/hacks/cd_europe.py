@@ -27,6 +27,7 @@ kategorie vlaků). Dílčí dotazy sdílí cache enginu.
 from __future__ import annotations
 
 import copy
+import dataclasses
 import datetime as dt
 import logging
 import re
@@ -36,11 +37,12 @@ from typing import Sequence
 import httpx
 
 from .. import citytransfer, geo
-from ..models import Fare, FareStatus, Journey, SearchQuery
+from ..models import ACCESS_MODES, Fare, FareStatus, Journey, Mode, SearchQuery
 from ..money import get_converter
 from ..normalize import matches_station, normalize
 from ..registry import HACKS
 from .base import SearchFn, TravelHack, combine
+from .split_ticket import _dominated, _similar_price
 
 log = logging.getLogger(__name__)
 
@@ -278,10 +280,49 @@ class RegionalPassHack(TravelHack):
     async def find(self, query: SearchQuery, journeys: Sequence[Journey],
                    search: SearchFn) -> list[Journey]:
         baseline = self.baseline_price(journeys)
+        from .. import pass_combo
+
         found = self._inside(query, journeys, baseline)
+        self.publish(_best_per_departure(found))
+        regional = await self._regional_only(query, journeys, search)
+        if regional:
+            found += self._inside(query, regional, baseline, compare=journeys)
+        if not {geo.country_of(query.origin), geo.country_of(query.destination)} <= {"CZ"}:
+            found += await pass_combo.find(
+                query, journeys, [*journeys, *regional], search,
+                lambda total, journey: self._pays_off(total, journey, journeys, baseline))
         if geo.country_of(query.origin) == "CZ":
             found += await self._from_czechia(query, journeys, search, baseline)
         return _best_per_departure(found)
+
+    #: Země, kde ÖBB zná regionální vlaky a kde na ně platí síťové jízdenky.
+    REGIONAL_COUNTRIES = frozenset({"CZ", "SK", "AT", "DE", "HU", "PL", "SI", "CH", "LI"})
+    REGIONAL_MAX_KM = 700
+    #: Na krátkých trasách regionální vlaky vrátí už běžné hledání.
+    REGIONAL_MIN_KM = 80
+
+    async def _regional_only(self, query: SearchQuery, journeys: Sequence[Journey],
+                             search: SearchFn) -> list[Journey]:
+        """Spoje jen regionálními vlaky – běžné hledání vrací hlavně dálkové, ve kterých
+        síťové jízdenky neplatí (Dresden → Erfurt se Sachsen-Ticketem)."""
+        ends = {geo.country_of(query.origin), geo.country_of(query.destination)}
+        if query.regional_only or ends == {"CZ"} or not ends <= self.REGIONAL_COUNTRIES:
+            return []
+        km = geo.trip_km(query.origin, query.destination)
+        if km is None or not self.REGIONAL_MIN_KM <= km <= self.REGIONAL_MAX_KM:
+            return []
+        found = await search(dataclasses.replace(query, regional_only=True), only=["ÖBB"])
+        return [j for j in found if j.legs and j.departure >= query.departure]
+
+    def _pays_off(self, total: Decimal, journey: Journey, journeys: Sequence[Journey],
+                  baseline: Decimal | None) -> bool:
+        """Vyplatí se ``journey`` za ``total``? Spoj s cenou se poměřuje se sebou, spoj bez
+        ceny s nejlevnějším – nebo s tím, co jede ve stejnou dobu."""
+        if _dominated(journey.departure, journey.arrival, total, journeys) is not None:
+            return False
+        similar = _similar_price(journey.departure, journey.arrival, journeys)
+        return self.is_worth_it(total, _reference(journey, journeys, baseline)) \
+            or (similar is not None and self.is_worth_it(total, similar))
 
     def _priced(self, query: SearchQuery, pass_: geo.RegionalPass):
         """(cena v měně jízdenky, v Kč) pro skupinu; ``None`` = jízdenka pro ni není."""
@@ -338,8 +379,10 @@ class RegionalPassHack(TravelHack):
         return found
 
     def _inside(self, query: SearchQuery, journeys: Sequence[Journey],
-                baseline: Decimal | None) -> list[Journey]:
-        """Cesta celá uvnitř oblasti síťové jízdenky – místo jízdenky dopravce koupit tu."""
+                baseline: Decimal | None, compare: Sequence[Journey] = ()) -> list[Journey]:
+        """Cesta celá uvnitř oblasti síťové jízdenky – místo jízdenky dopravce koupit tu.
+
+        ``compare``: běžně nalezené spoje – co je stejně rychlé a levnější, tu jízdenku vyřadí."""
         found: list[Journey] = []
         for pass_ in geo.PASSES:
             if not pass_.covers(query.origin) or not pass_.covers(query.destination):
@@ -355,10 +398,10 @@ class RegionalPassHack(TravelHack):
                         and pass_.valid_until(legs[0].departure, legs[-1].arrival)):
                     continue
                 # spoj s cenou se poměřuje se sebou (levnější FlixBus nesmí skrýt levnější vlak),
-                # spoj bez ceny s nejlevnějším nalezeným
-                if not self.is_worth_it(price[1], baseline if journey.price is None else journey.price):
+                # spoj bez ceny s nejlevnějším nalezeným (vlak s vlakem)
+                was = _reference(journey, [*journeys, *compare], baseline)
+                if not self.is_worth_it(price[1], was):
                     continue
-                was = journey.price if journey.price is not None else baseline
                 paying = _paying(pass_, price)
                 note = (f"🎟️ {paying[0].upper()}{paying[1:]}"
                         + (f" místo {was:.0f} Kč" if was is not None else "")
@@ -369,8 +412,10 @@ class RegionalPassHack(TravelHack):
                     found.append(merged)
         from .. import eu_tickets
 
-        found.extend(eu_tickets.priced_alternatives(query, journeys, baseline, is_worth_it=self.is_worth_it))
-        return found
+        found.extend(eu_tickets.priced_alternatives(
+            query, journeys, baseline, is_worth_it=self.is_worth_it,
+            reference=lambda j: _reference(j, [*journeys, *compare], baseline)))
+        return [j for j in found if _dominated(j.departure, j.arrival, j.price, compare) is None]
 
     @staticmethod
     def _tail(journey: Journey, entry: str, pass_: geo.RegionalPass):
@@ -400,6 +445,23 @@ def _lines(legs) -> str:
 
 
 # ---- pomůcky ---------------------------------------------------------------------
+def _by_train(journey: Journey) -> bool:
+    rides = [leg for leg in journey.legs if leg.mode not in ACCESS_MODES]
+    return bool(rides) and all(leg.mode is Mode.TRAIN for leg in rides)
+
+
+def _reference(journey: Journey, journeys: Sequence[Journey], baseline: Decimal | None) -> Decimal | None:
+    """Cena, se kterou se síťová jízdenka poměřuje: cena spoje; u vlaku bez ceny
+    nejlevnější vlak (levný autobus nesmí skrýt levnější vlak), jinak nejlevnější spoj."""
+    if journey.price is not None:
+        return journey.price
+    if _by_train(journey):
+        trains = [j.price for j in journeys if j.price is not None and not j.is_hack and _by_train(j)]
+        if trains:
+            return min(trains)
+    return baseline
+
+
 def _cheapest_next(first: Journey, options: Sequence[Journey]) -> Journey | None:
     best = None
     for option in options:

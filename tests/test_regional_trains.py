@@ -100,7 +100,7 @@ async def test_deutschlandticket_from_czechia_cd_to_border():
                         arr=at(9, 30), price=400, line="R 760")
 
     async def search(q, allow_browser=False, only=None):
-        assert only == ["ČD"]
+        assert only == ["ČD"] or q.regional_only
         return [head] if q.destination == "Furth im Wald" else []
 
     found = await RegionalPassHack().find(query, [through, direct], search)

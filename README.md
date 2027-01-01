@@ -1272,6 +1272,16 @@ Délka cesty u jízdenek s limitem km je opatrný odhad (vzdušná čára × 1,4
 se nepodařilo ověřit: Hessenticket, Rheinland-Pfalz/Saarland, Plus Westharz a Ostharz,
 Luxemburg-Spezial, Saar-Elsass, Saar-Lor-Lux, Euregio a Werdenfels + Innsbruck.
 
+**Kombinace jízdenek** (`pass_combo.py`): každá síťová jízdenka – ručně laděná
+i z evropského katalogu (`data/eu_tickets.json.gz`, 602 záznamů) – může zaplatit
+jen kus cesty. Program najde nejlevnější složení (Bayern-Ticket do Furthu + ČD
+dál, Magyarország24 k hranici + jízdenka ÖBB) a mezery nacení u dopravců, v Německu
+odhadem podle ceníku. Na trasách 80–700 km si navíc vyžádá **spoje jen regionálními
+vlaky** (ÖBB), které běžné hledání nevrací – Dresden → Erfurt ve čtyřech pak jede
+na Sachsen-Ticket, Regensburg → Leipzig ve dvou na Quer-durchs-Land-Ticket. Kraje
+v HU, PL, SK, CH, SE, NO, DK, GB a Alsasku určuje `data/eu_regions.json.gz`
+(GeoNames, CC BY 4.0; přegeneruje `tools/build_regions.py`).
+
 Při hledání **tam i zpět** se síťová jízdenka počítá jednou, ne dvakrát
 (Praha – Ostrava a zpět tentýž den nejvýš 799 Kč s ČD). U skupiny se
 porovnává s cenou téhož vlaku, takže ji levnější autobus neskryje.

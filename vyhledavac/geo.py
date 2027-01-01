@@ -545,6 +545,50 @@ def land_of(name: str) -> str | None:
 
 
 # ---- státní svátky (síťové jízdenky platí jako o víkendu) -----------------------
+@lru_cache(maxsize=1)
+def _region_points() -> dict[str, list[tuple[float, float, str]]]:
+    """Sídla (šířka, délka, kraj) podle zemí – ``tools/build_regions.py``."""
+    path = Path(__file__).with_name("data") / "eu_regions.json.gz"
+    try:
+        points = json.loads(gzip.decompress(path.read_bytes()))["points"]
+    except (OSError, ValueError, KeyError):
+        return {}
+    out: dict[str, list[tuple[float, float, str]]] = {}
+    for code, flat in points.items():
+        out.setdefault(code[:2], []).extend((flat[i] / 100, flat[i + 1] / 100, code)
+                                            for i in range(0, len(flat), 2))
+    return {country: sorted(found) for country, found in out.items()}
+
+
+def region_at(lat: float, lon: float, country: str) -> str | None:
+    """Kraj (ISO 3166-2) bodu: nejbližší sídlo do 3 km, jinak shoda tří nejbližších do 25 km."""
+    from bisect import bisect_left
+
+    points = _region_points().get(country, [])
+    near = sorted((km((lat, lon), p[:2]), p[2])
+                  for p in points[bisect_left(points, (lat - 0.25,)):bisect_left(points, (lat + 0.25,))]
+                  if abs(p[1] - lon) < 0.6)[:3]
+    if not near or near[0][0] > 25:
+        return None
+    if near[0][0] <= 3 or len({code for _, code in near}) == 1:
+        return near[0][1]
+    return None
+
+
+@lru_cache(maxsize=8192)
+def region_of(name: str) -> str | None:
+    """Kraj stanice mimo CZ/DE/AT („HU-BA“, „PL-12“, „CH-ZH“); ``None`` = nevíme."""
+    from . import stations
+
+    country = country_of(name)
+    if country is None or country not in _region_points():
+        return None
+    place = stations.place(name)
+    if place is None or place.code != country or place.lat is None or place.lon is None:
+        return None
+    return region_at(place.lat, place.lon, country)
+
+
 def _easter(year: int) -> dt.date:
     """Velikonoční neděle (gregoriánský výpočet, anonymní algoritmus)."""
     a, b, c = year % 19, year // 100, year % 100
@@ -621,7 +665,38 @@ def is_regional_leg(leg) -> bool:
 
 # ---- regionální síťové jízdenky --------------------------------------------------
 #: Dálkové a komerční autobusy – síťová jízdenka v nich neplatí ani tam, kde platí v autobusech.
-_COACHES = re.compile(r"flix|regiojet|student agency|leo express|blablacar|eurolines|citylink", re.I)
+_COACHES = re.compile(r"flix|regiojet|student agency|leo express|blablacar|eurolines|citylink|megabus|national express coach", re.I)
+
+
+#: Země, kde jízdenky platí v regionálních vlacích všech dopravců (MÁV i GYSEV…), takže
+#: u vlaku s neznámým dopravcem stačí jistý druh vlaku.
+_KNOWN_RAIL = frozenset({"HU", "AT", "DE", "CH"})
+_SURELY_REGIONAL = frozenset({"R", "RE", "RB", "S", "REX", "CJX", "SZ", "REGIO"})
+#: Vyhledávače, které u cizích vlaků píšou jako dopravce sebe.
+_SELLER_HOME = {"cd": "CZ", "mav": "HU", "obb": "AT"}
+
+
+def real_carrier(leg) -> str:
+    """Dopravce úseku; prázdné, když ho zdroj nezná nebo místo něj píše sebe
+    (ČD u vlaku Saarbrücken – Mannheim, MÁV u railjetu Wien – Graz)."""
+    name = normalize(leg.carrier or "")
+    if name == "daten nicht vorhanden":
+        return ""
+    home = _SELLER_HOME.get(name)
+    if home is not None:
+        ends = {country_of(leg.origin), country_of(leg.destination)}
+        if None not in ends and home not in ends:
+            return ""
+    return leg.carrier or ""
+
+
+def local_train(leg, country: str) -> bool:
+    """Jistý regionální vlak v zemi ``country``, u kterého dopravce neznáme
+    (GYSEV v datech ÖBB) – nebo jede přes hranici a uvedený je ten zahraniční."""
+    if country not in _KNOWN_RAIL or train_category(leg.line) not in _SURELY_REGIONAL:
+        return False
+    name = real_carrier(leg)
+    return not name or _SELLER_HOME.get(normalize(name), country) != country
 
 
 @dataclass(frozen=True)
@@ -814,6 +889,17 @@ class RegionalPass:
         country = country_of(name)
         return country is not None and country != self.country and country not in self.transit
 
+    def vehicle_ok(self, leg) -> bool:
+        """Platí jízdenka v tomto vlaku (autobusu, tramvaji)? Oblast se tu nehlídá."""
+        if leg.mode.value == "train":
+            return self.train_ok(leg.line) and (self.carrier_ok(real_carrier(leg))
+                                                or local_train(leg, self.country))
+        if not self.carrier_ok(leg.carrier):
+            return False
+        if not self.local or _COACHES.search(f"{leg.carrier} {leg.line}"):
+            return False
+        return not self.beyond_trains_only or {land_of(leg.origin), land_of(leg.destination)} <= set(self.laender)
+
     def covers_legs(self, legs) -> bool:
         """Dá se celý úsek ``legs`` projet s touto jízdenkou? Druhy vlaků (a autobusů,
         tramvají), začátek a konec v oblasti, žádná zastávka prokazatelně mimo ni."""
@@ -821,15 +907,7 @@ class RegionalPass:
         if not rides:
             return False
         for leg in rides:
-            if not self.carrier_ok(leg.carrier):
-                return False
-            if leg.mode.value == "train":
-                if not self.train_ok(leg.line):
-                    return False
-            elif not self.local or _COACHES.search(f"{leg.carrier} {leg.line}"):
-                return False
-            elif self.beyond_trains_only and not {land_of(leg.origin), land_of(leg.destination)} \
-                    <= set(self.laender):
+            if not self.vehicle_ok(leg):
                 return False
             names = [leg.origin, leg.destination, *(s.name for s in leg.stops)]
             if any(self.outside(name) for name in names):

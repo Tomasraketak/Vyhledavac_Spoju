@@ -69,6 +69,12 @@ _CYRILLIC = {
     "я": "ya", "ђ": "dj", "ј": "j", "љ": "lj", "њ": "nj", "ћ": "c", "џ": "dz", "є": "ye", "і": "i",
     "ї": "yi", "ґ": "g", "ы": "y", "э": "e", "ё": "e",
 }
+#: Řečtina – Αθήνα = Athina, Θεσσαλονίκη = Thessaloniki.
+_GREEK = dict(zip("αβγδεζηθικλμνξοπρσςτυφχψωάέήίόύώϊϋΐΰ",
+                  ("a", "v", "g", "d", "e", "z", "i", "th", "i", "k", "l", "m", "n", "x", "o", "p", "r", "s", "s",
+                   "t", "y", "f", "ch", "ps", "o", "a", "e", "i", "i", "o", "y", "o", "i", "y", "i", "y")))
+_LETTERS.update(str.maketrans({**_GREEK, **{k.upper(): v.capitalize() for k, v in _GREEK.items()
+                                            if len(k.upper()) == 1}}))
 _LETTERS.update(str.maketrans({**_CYRILLIC, **{k.upper(): v.capitalize() for k, v in _CYRILLIC.items()}}))
 
 

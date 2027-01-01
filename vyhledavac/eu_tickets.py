@@ -180,7 +180,7 @@ _FREE_REQUIREMENT_RE = re.compile(
     r"(?:prukaz totoznosti|obcansky|op/pas|pas\b|doklad totoznosti|aplikac|app\b|appen|"
     r"fairtiq|imka|mka|litacka|bezkontaktn|contactless|oyster|platebni kart|bezplatn|"
     r"dsb plus|mobil|check in|eezy|sl kort|resekort|rejsekort|hsl|ruter|entur|vy app|"
-    r"muj vlak|idzk|ids jmk|pid)",
+    r"muj vlak|idzk|ids jmk|pid|leap card|ilink|barik|karta tsc)",
     re.IGNORECASE,
 )
 
@@ -193,6 +193,58 @@ _PAID_CARD_RE = re.compile(
     re.IGNORECASE,
 )
 
+#: Karty z ``card_required``, které si uživatel umí v programu zaškrtnout – s nimi
+#: se zvýhodněná jízdenka (Bodensee Ticket pro držitele Vorteilscard) nabídne rovnou.
+_CARD_WORDS: tuple[tuple[str, tuple[DiscountCard, ...]], ...] = (
+    ("klimaticket", (DiscountCard.AT_KLIMATICKET,)),
+    ("deutschlandticket", (DiscountCard.DE_DEUTSCHLANDTICKET,)),
+    ("vorteilscard", (DiscountCard.AT_VORTEILSCARD,)),
+    ("bahncard", (DiscountCard.DE_BAHNCARD_25, DiscountCard.DE_BAHNCARD_50)),
+    ("isic", (DiscountCard.ISIC,)),
+)
+
+#: Jízdenky, které platí v celých krajích (mimo CZ/DE/AT, kde to pozná
+#: ``_build_ticket``): začátek ``id`` -> kraje, ``None`` = všechny z ``regions_iso``.
+#: U ostatních je kraj jen obal oblasti (West Yorkshire ≠ Anglie) a platí výčet míst.
+_WHOLE_REGIONS: dict[str, tuple[str, ...] | None] = {
+    "hu-varmegye24-": None, "hu-bkk-": None, "sk-idsbk-24h-sietovy": ("SK-BL",), "sk-idsvychod-": None,
+    "pl-wbs-24h": None, "pl-kml-mbz-": None, "pl-pomorskie-": None,
+    "ch-zvv-24h-alle": None, "ch-zvv-9uhr": None, "ch-tnw-": ("CH-BS", "CH-BL"), "ch-ostwind-": None,
+    "ch-unireso-": None, "ch-mobilis-": None, "ch-awelle-": ("CH-AG",), "ch-tvzg-": None,
+    "gb-eng-national-bus-fare-cap": None, "gb-nir-translink-family-friends": None,
+    "gb-nir-translink-sunday-day-tracker": None, "gb-nir-translink-ilink-z4": None,
+    "dk-midttrafik-dagsbillet-midtjylland": None, "dk-dot-city-pass-xlarge": None,
+    "se-skanetrafiken-turistbiljett": None, "se-ab-sl-": None, "se-c-ul-": None, "se-d-sormland-": None,
+    "se-e-ostgota-": None, "se-f-jlt-24h": None, "se-h-kalmar-": None, "se-i-gotland-": None,
+    "se-k-blekinge-24h": None, "se-o-vasttrafik-": None, "se-s-varmland-": None, "se-t-orebro-": None,
+    "se-u-vl-24h": None, "se-x-xtrafik-": None, "se-y-dintur-": None,
+    "no-ostfold-24h": None, "no-akt-24h-agder": None, "no-kolumbus-24h-rogaland": None,
+    "no-skyss-24h-vestland": None, "no-fram-24h-3plus": None,
+}
+
+#: Samy o sobě cestu za uvedenou cenu nezaplatí: příplatky k jiné jízdence, výhody
+#: k předplatnému či registraci a kontingentní jízdenky, u kterých známe jen cenu „od“.
+_NOT_ALONE = frozenset({
+    "gb-nr-plusbus", "de-fr-ticketplus-alsace-single", "de-fr-ticketplus-alsace-gruppe",
+    "se-o-vasttrafik-res-4-betala-for-1", "es-renfe-cercanias-asturias-cantabria-gratis",
+    "ch-sbb-spartageskarte-voll", "ch-sbb-spartageskarte-halbtax",
+})
+
+#: Zdarma jen v těchto věkových skupinách (v katalogu je to jen slovy).
+_FREE_AGES = {
+    "cz-idsjmk-free-brno-70plus": lambda age: age >= 70 or age < 10,
+    "ee-maakonnaliinid-tasuta": lambda age: age >= 63 or age <= 19,
+}
+
+#: Nejdelší cesta v tarifních km.
+_MAX_KM = {"de-st-th-hopper-ow": 50, "de-st-th-hopper-rt": 50, "de-sn-st-th-regio120": 120}
+
+#: Platí jen v jedné (zvolené) zóně – cesta mezi dvěma jmenovanými městy v ní není.
+_SINGLE_ZONE_RE = re.compile(r"\b1 (?:zvolena|zona)\b|\bzvolena zona\b|\bmala zona\b")
+
+#: Obecně popsaní autobusoví dopravci („Regionální autobusy IDS JMK“) – stačí autobus v oblasti.
+_ANY_BUS_RE = re.compile(r"autobus|dopravc|dopravci|volan")
+
 #: Aliasy dopravců pro sjednocení ``operators_ok`` / ``operators_not`` s ``Leg.carrier``.
 _OPERATOR_ALIASES: dict[str, tuple[str, ...]] = {
     "ceske drahy": ("cd", "ceske drahy"),
@@ -202,7 +254,7 @@ _OPERATOR_ALIASES: dict[str, tuple[str, ...]] = {
     "db regio": ("db", "db regio", "deutsche bahn", "s bahn"),
     "db fernverkehr": ("db fernverkehr",),
     "mav": ("mav", "mav start", "mav szemelyszallitasi"),
-    "volan": ("volan", "volanbusz"),
+    "volan": ("volan", "volanbusz", "helykozi busz"),
     "gysev": ("gysev", "raaberbahn"),
     "zssk": ("zssk", "zeleznicna spolocnost slovensko"),
     "polregio": ("polregio", "reg", "przewozy regionalne"),
@@ -429,6 +481,10 @@ class EuTicket:
     all_trains_ok: bool
     regional_bus: bool
     city_transport: bool
+    any_bus: bool
+    iso_regions: frozenset[str]
+    single_zone: bool
+    cards: frozenset[DiscountCard]
     surcharges: str
     discount_percent: Decimal | None
     discount_applies_to: str
@@ -464,6 +520,8 @@ class EuTicket:
         if self.foreigners is False:
             return False
         if not passengers:
+            return False
+        if self.id in _FREE_AGES and not all(_FREE_AGES[self.id](p.age) for p in passengers):
             return False
         if self.age_from is not None or self.age_to is not None:
             for p in passengers:
@@ -607,6 +665,9 @@ class EuTicket:
         n = " " + normalize(name) + " "
         if self.place_tokens and any(f" {tok} " in n for tok in self.place_tokens):
             return True
+        local = f" {_local_name(name)} "
+        if local != n and any(f" {tok} " in local for tok in self.place_tokens):
+            return True
         if self.outside_place_tokens and any(f" {tok} " in n for tok in self.outside_place_tokens):
             return True
         if self.cz_kraje:
@@ -621,6 +682,8 @@ class EuTicket:
             st = geo.state_of(name)
             if st and st in self.at_states:
                 return True
+        if self.iso_regions and geo.region_of(name) in self.iso_regions:
+            return True
         if self.is_national:
             c = geo.country_of(name)
             if c == self.country:
@@ -646,7 +709,10 @@ class EuTicket:
         c = geo.country_of(name)
         if c is not None and c not in self.countries_covered:
             return True
-        return False
+        # stanice v jiném kraji téže země, než jaké jízdenka vůbec zmiňuje
+        region = geo.region_of(name)
+        return (region is not None and not self.is_national and region not in self.regions_iso
+                and any(r.startswith(f"{c}-") for r in self.regions_iso))
 
     # ---- dopravci a kategorie vlaků ------------------------------------------
     def carrier_ok(self, carrier: str | None) -> bool:
@@ -655,26 +721,51 @@ class EuTicket:
             return False
         if not self.operators_ok:
             return True
-        # Neznámého dopravce u jednoznačného národního systému nezahazujeme jen při prázdném carrier
         if not carrier:
             return False
         return any(f" {op} " in words for op in self.operators_ok)
 
     def train_ok(self, line: str) -> bool:
         cat = geo.train_category(line)
-        line_words = {cat, *(w.upper() for w in re.findall(r"[A-Za-z]+", line or ""))}
-        if self.categories_not and (line_words & set(self.categories_not)):
+        words = {cat, *(w.upper() for w in re.findall(r"[A-Za-z]+", line or ""))} - {""}
+        ok_set = set(self.categories_ok)
+        if words & set(self.categories_not):
             return False
-        if self.all_trains_ok or not self.categories_ok:
+        if self.all_trains_ok or not ok_set:
             return True
+        if words & ok_set:
+            return True
+        # druh bývá i až v závorce („12 (ICE 279)“) – dálkový vlak bez výslovného svolení ne
+        if words & geo.LONG_DISTANCE_TRAINS:
+            return False
+        if self.country in ("ES", "PT", "GB", "IE"):
+            return False                 # příměstské sítě – jen výslovně jmenované vlaky
         if not cat:
             return True
-        # Široká shoda pro regionální vlaky (např. REGIO / RE / RB / R / Os / Sp / S / REX)
-        ok_set = set(self.categories_ok)
-        if cat in ok_set:
+        # Katalog píše druhy místně (Sz, KŚ, Pågatågen), jízdní řády ÖBB a IDOS obecně (R, Os).
+        # V Česku a na Slovensku je „R“ rychlík – tam jen přesná shoda.
+        if cat in ("OS", "SP", "R", "RE", "RB", "S", "REX", "REGIO") and ok_set & {
+                "REGIONAL", "REGIO", "NATIONAL", "LOCAL"}:
             return True
-        if cat in ("OS", "SP", "R", "RE", "RB", "S", "REX", "REGIO") and (ok_set & {"REGIONAL", "REGIO", "NATIONAL", "LOCAL"}):
-            return True
+        if self.country == "HU":
+            return cat in ("R", "OS", "SZ", "S", "RE", "REX") and bool(ok_set & {"SZ", "S"})
+        if self.country == "AT":
+            return cat in ("CJX", "R", "REX") and "REX" in ok_set
+        return self.country not in ("CZ", "SK", "DE", "CH", "LI")
+
+    def vehicle_ok(self, leg: Leg) -> bool:
+        """Platí jízdenka v tomto vlaku, autobusu či tramvaji? Oblast se tu nehlídá."""
+        carrier = geo.real_carrier(leg)
+        if leg.mode is Mode.TRAIN:
+            return self.train_ok(leg.line) and (self.carrier_ok(carrier) or geo.local_train(leg, self.country))
+        if leg.mode is Mode.BUS:
+            if not (self.regional_bus or self.city_transport):
+                return False
+            if geo._COACHES.search(f"{leg.carrier or ''} {leg.line or ''}"):
+                return False
+            return self.carrier_ok(carrier) or (self.regional_bus and self.any_bus)
+        if leg.mode in (Mode.TRAM, Mode.METRO, Mode.FERRY):
+            return self.city_transport and self.carrier_ok(carrier)
         return False
 
     def covers_legs(self, legs: Sequence[Leg]) -> bool:
@@ -683,29 +774,32 @@ class EuTicket:
         if not rides:
             return False
         for leg in rides:
-            if not self.carrier_ok(leg.carrier):
-                return False
-            if leg.mode is Mode.TRAIN:
-                if not self.train_ok(leg.line):
-                    return False
-            elif leg.mode is Mode.BUS:
-                if not (self.regional_bus or self.city_transport):
-                    return False
-                if geo._COACHES.search(f"{leg.carrier or ''} {leg.line or ''}"):
-                    return False
-            elif leg.mode in (Mode.TRAM, Mode.METRO, Mode.FERRY):
-                if not self.city_transport:
-                    return False
-            else:
+            if not self.vehicle_ok(leg):
                 return False
             names = [leg.origin, leg.destination, *(s.name for s in leg.stops)]
             if any(self.outside_place(n) for n in names):
                 return False
-        return self.covers_place(rides[0].origin) and self.covers_place(rides[-1].destination)
+        if self.type == "price_cap" and self.validity_kind == "single_journey" and len(rides) > 1:
+            return False                 # strop ceny jedné jízdy (£3 za autobus), přestup = další jízda
+        if self.id in _MAX_KM and not geo._tariff_km(rides) <= _MAX_KM[self.id]:
+            return False
+        first, last = rides[0].origin, rides[-1].destination
+        if self.single_zone and not self._same_zone(first, last):
+            return False
+        return self.covers_place(first) and self.covers_place(last)
+
+    def _same_zone(self, a: str, b: str) -> bool:
+        """Jednozónová jízdenka: obě stanice ve stejném jmenovaném městě."""
+        na, nb = f" {normalize(a)} ", f" {normalize(b)} "
+        return any(f" {tok} " in na and f" {tok} " in nb for tok in self.place_tokens)
+
+    def holds_card(self, passengers: Sequence[Passenger]) -> bool:
+        """Mají všichni cestující některou z karet, kterou jízdenka chce?"""
+        return bool(self.cards) and all(any(p.has(card) for card in self.cards) for p in passengers)
 
     def can_auto_price(self, passengers: Sequence[Passenger]) -> bool:
         """Smí se tato jízdenka automaticky nabízet jako přímá cena spoje?"""
-        if self.type not in _DIRECT_TYPES:
+        if self.type not in _DIRECT_TYPES or self.id in _NOT_ALONE:
             return False
         if self.price_model == "discount":
             return False
@@ -715,7 +809,7 @@ class EuTicket:
             # Výjimka: uživatel si výslovně zaškrtl SK zdarma
             if self.id == "sk-zssk-free-100pct":
                 return all(p.has(DiscountCard.SK_FREE) for p in passengers)
-            return False
+            return self.holds_card(passengers)
         return True
 
     def summary_note(self, price_amount: Decimal | None = None, czk: Decimal | None = None) -> str:
@@ -740,6 +834,32 @@ class EuTicket:
         if self.card_required:
             parts.append(f"vyžaduje: {self.card_required}")
         return " · ".join(p.strip().rstrip(".") for p in parts if p and p.strip())
+
+
+#: Města, která dopravci píšou anglicky, ale katalog místně.
+_ENDONYMS = {"athens": "athina", "kyiv": "kiyiv", "kiev": "kiyiv", "kyjev": "kiyiv", "lisbon": "lisboa",
+             "bucharest": "bucuresti", "belgrade": "beograd", "copenhagen": "kobenhavn", "gothenburg": "goteborg"}
+
+
+@lru_cache(maxsize=8192)
+def _local_name(name: str) -> str:
+    """Místní jméno zadaného města („Atény“ -> „athens“, „Kodaň“ -> „kobenhavn“)."""
+    from . import stations
+
+    local = normalize(stations.provider_name(name))
+    return _ENDONYMS.get(local, local)
+
+
+def _card_choices(card_required: str | None) -> frozenset[DiscountCard]:
+    norm = normalize(card_required or "")
+    return frozenset(card for word, cards in _CARD_WORDS if word in norm for card in cards)
+
+
+def _whole_regions(ticket_id: str, regions: Sequence[str]) -> frozenset[str]:
+    for prefix, only in _WHOLE_REGIONS.items():
+        if ticket_id.startswith(prefix):
+            return frozenset(regions if only is None else only)
+    return frozenset()
 
 
 def _needs_paid_card(card_required: str | None, ticket_type: str) -> bool:
@@ -910,6 +1030,10 @@ def _build_ticket(raw: dict[str, Any]) -> EuTicket:
         all_trains_ok=all_trains_ok,
         regional_bus=bool(tr.get("regional_bus")),
         city_transport=bool(tr.get("city_transport")),
+        any_bus=any(_ANY_BUS_RE.search(normalize(str(o))) for o in tr.get("operators_ok") or ()),
+        iso_regions=_whole_regions(str(raw.get("id") or ""), regions_iso),
+        single_zone=bool(_SINGLE_ZONE_RE.search(desc_low)),
+        cards=_card_choices(card_req),
         surcharges=str(tr.get("surcharges") or ""),
         discount_percent=_dec(disc.get("percent")),
         discount_applies_to=str(disc.get("applies_to") or ""),
@@ -960,6 +1084,9 @@ def _is_duplicate_of_hand_pass(ticket: EuTicket) -> bool:
     """Nepřidávat přesný duplikát jízdenky, kterou už má ručně laděný ``geo.PASSES``."""
     existing = _existing_pass_keys()
     n = normalize(ticket.name)
+    # Rozšířené varianty, které v ručním seznamu schválně nejsou
+    if any(w in n for w in ("plus westharz", "plus ostharz")):
+        return False
     if n in existing:
         return True
     short = normalize(re.sub(r"\([^)]*\)", "", ticket.name))
@@ -991,6 +1118,7 @@ def priced_alternatives(
     baseline: Decimal | None,
     *,
     is_worth_it,
+    reference=None,
 ) -> list[Journey]:
     """Najde v evropském katalogu přímo použitelné levnější jízdenky pro spoje v ``journeys``."""
     from .hacks.base import combine
@@ -1041,12 +1169,12 @@ def priced_alternatives(
             if not (t.covers_legs(legs) and t.valid_at(legs[0].departure)
                     and t.valid_until(legs[0].departure, legs[-1].arrival)):
                 continue
-            ref = baseline if journey.price is None else journey.price
+            ref = reference(journey) if reference else baseline if journey.price is None else journey.price
             if czk > 0 and not is_worth_it(czk, ref):
                 continue
             if czk == 0 and ref is not None and ref <= 0:
                 continue
-            was = journey.price if journey.price is not None else baseline
+            was = ref
             price_str = _fmt_price(amount, t.currency)
             if amount == 0:
                 pay_txt = f"{t.name} (zdarma)"
@@ -1190,6 +1318,37 @@ def _offer_dict(
     }
 
 
+def _rides(journey: Journey) -> list[Leg]:
+    return [leg for leg in journey.legs if leg.mode not in ACCESS_MODES]
+
+
+def _useful_on(t: EuTicket, leg: Leg) -> bool:
+    """Dá se sleva či jízdenka využít v tomto úseku? (Jede ho dopravce, u kterého platí?)"""
+    if {geo.country_of(leg.origin), geo.country_of(leg.destination)}.isdisjoint({*t.countries_covered, None}):
+        return False
+    if t.type in _DIRECT_TYPES and t.price_model != "discount":
+        return t.vehicle_ok(leg)
+    return t.carrier_ok(leg.carrier)
+
+
+def _covered_price(t: EuTicket, journeys: Sequence[Journey]) -> Decimal | None:
+    """Nejnižší cena spoje, na který jízdenka (sleva) opravdu platí celá."""
+    if t.type in _DIRECT_TYPES and t.price_model != "discount":
+        prices = [j.price for j in journeys if t.covers_legs(j.legs)]
+    else:
+        prices = [j.price for j in journeys if all(_useful_on(t, leg) for leg in _rides(j))]
+    return min(prices, default=None)
+
+
+def _family(t: EuTicket) -> str:
+    """Skupina variant téže jízdenky („Ticket triregio mini (CHF)“ -> „ticket triregio“)."""
+    return " ".join(normalize(re.sub(r"\([^)]*\)", "", t.name)).split()[:2])
+
+
+#: Kolik variant téže jízdenky v přehledu slev.
+_PER_FAMILY = 2
+
+
 def match_offers(
     query: SearchQuery,
     journeys: Sequence[Journey] = (),
@@ -1198,22 +1357,24 @@ def match_offers(
 ) -> list[dict[str, Any]]:
     """Vybere nejrelevantnější evropské slevy, síťovky a slevové karty pro dané hledání."""
     places: list[str] = [query.origin, query.destination]
-    for j in journeys:
-        for leg in j.legs:
-            if leg.mode in ACCESS_MODES:
-                continue
-            places.append(leg.origin)
-            places.append(leg.destination)
     countries = {c for p in places if (c := geo.country_of(p))}
+    for j in journeys:                   # tranzit – jen země, kterou některý úsek projede
+        for leg in _rides(j):
+            c = geo.country_of(leg.origin)
+            if c and c == geo.country_of(leg.destination):
+                countries.add(c)
     if not countries:
         return []
 
-    priced = [j.price for j in journeys if not j.is_hack and j.price is not None and j.price > 0]
-    baseline_czk = min(priced) if priced else None
+    plain = [j for j in journeys if not j.is_hack and _rides(j)]
+    priced = [j for j in plain if j.price is not None and j.price > 0]
+    rides = list({(leg.origin, leg.destination, leg.carrier, leg.line): leg
+                  for j in plain for leg in _rides(j)}.values())
 
     by_cc = _tickets_by_country()
     seen: set[str] = set()
-    scored: list[tuple[tuple[int, float, str], dict[str, Any]]] = []
+    scored: list[tuple[tuple[int, float, float, str], dict[str, Any]]] = []
+    families: dict[str, str] = {}
     cross_border_trip = len(countries) > 1
     when = query.departure
     pax = query.passengers
@@ -1258,7 +1419,10 @@ def match_offers(
                     if t.type == "free_travel":
                         continue
 
-            item = _offer_dict(t, pax, when, baseline_czk, route_match=route_match)
+            # Sleva WESTbahn nepomůže, když na trase žádná WESTbahn nejede
+            if rides and not any(_useful_on(t, leg) for leg in rides):
+                continue
+            item = _offer_dict(t, pax, when, _covered_price(t, priced), route_match=route_match)
 
             # Hodnocení pořadí: nižší číslo = výš v seznamu
             tier = 50
@@ -1285,12 +1449,24 @@ def match_offers(
 
             if t.confidence == "medium":
                 tier += 3
+            if t.type in _DIRECT_TYPES and t.needs_paid_card and not t.holds_card(pax):
+                tier += 20               # zlevněná varianta ke kartě, kterou cestující nemají
             saving_sort = -(item["estimatedSavingCzk"] or 0.0)
             price_sort = item["priceCzk"] if item["priceCzk"] is not None else 999999.0
             scored.append(((tier, saving_sort, price_sort, t.name), item))
+            families[t.id] = _family(t)
 
     scored.sort(key=lambda pair: pair[0])
-    return [item for _, item in scored[:limit]]
+    out: list[dict[str, Any]] = []
+    counts: dict[str, int] = {}
+    for _, item in scored:
+        family = families[item["id"]]
+        counts[family] = counts.get(family, 0) + 1
+        if counts[family] <= _PER_FAMILY:
+            out.append(item)
+        if len(out) >= limit:
+            break
+    return out
 
 
 # ---- prohlížení celého katalogu (Web UI / MCP / CLI) -------------------------
